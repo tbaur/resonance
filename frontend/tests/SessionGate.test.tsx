@@ -50,7 +50,9 @@ describe('SessionGate token form', () => {
     const input = await screen.findByLabelText('API token');
     // Focus is applied in an effect after the 401 probe. jsdom 31 can leave
     // the page focused for a turn, so wait instead of asserting immediately.
-    await waitFor(() => expect(input).toHaveFocus());
+    await waitFor(() => {
+      expect(input).toHaveFocus();
+    });
     expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
 
     fireEvent.change(input, { target: { value: 'wrong' } });
