@@ -1,5 +1,14 @@
 # Changelog
 
+## [5.0.1](https://github.com/tbaur/resonance/compare/v5.0.0...v5.0.1) (2026-12-19)
+
+
+### Bug Fixes
+
+* bump fastapi, uvicorn and the other backend packages ([#125](https://github.com/tbaur/resonance/issues/125)) ([1c7fb36](https://github.com/tbaur/resonance/commit/1c7fb367466644fddc6be90e029709110ff13dcd))
+* bump react-router to 8.5.4 and the frontend dev tools ([#120](https://github.com/tbaur/resonance/issues/120)) ([9e4f7ba](https://github.com/tbaur/resonance/commit/9e4f7ba31a107def38ae010b3f3bd8162f628c02))
+* bump the frontend group in /frontend with 2 updates ([#128](https://github.com/tbaur/resonance/issues/128)) ([b98c548](https://github.com/tbaur/resonance/commit/b98c548666dbd111ddaf937c2183f59331a67c83))
+
 ## [5.0.0](https://github.com/tbaur/resonance/compare/v4.2.3...v5.0.0) (2026-11-27)
 
 
