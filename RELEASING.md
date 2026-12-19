@@ -55,15 +55,15 @@ GitHub added this approval step in its [bot-created pull requests change](https:
 
 - **Require a pull request before merging** (0 required approvals is fine for a solo maintainer).
 - **Enforce for administrators** so direct pushes to `main` are blocked.
-- **Squash-only merges** with the PR title as the commit subject (release-please reads that title).
-- **Block force-pushes and deletions.**
-- **Require the `Tests passed` and `Dependency review` checks.** `Tests passed` fails unless every backend and frontend job succeeded, so the Python matrix can change without editing protection. On the Release PR, these checks stay pending until you approve them (see above), and the merge button stays blocked until they pass.
+- **Squash-only merges** with the PR title as the commit subject and an empty body (release-please reads that title). Head branches are deleted after merge.
+- **Linear history**, and no force-pushes or deletion of `main`.
+- **Require the `Tests passed` and `Dependency review` checks** from GitHub Actions, without requiring the branch to be up to date. `Tests passed` fails unless every backend and frontend job succeeded, so the Python matrix can change without editing protection. On the Release PR, these checks stay pending until you approve them (see above), and the merge button stays blocked until they pass.
 
 ### Actions permission (required once)
 
 Under **Settings → Actions → General → Workflow permissions**:
 
-1. **Read and write permissions**
+1. **Read repository contents and packages permissions.** Each workflow asks for any extra permissions it needs, and `release.yml` asks for `contents: write` and `pull-requests: write`.
 2. **Allow GitHub Actions to create and approve pull requests**
 
 Without (2), release-please can update its branch but cannot open the Release PR.
