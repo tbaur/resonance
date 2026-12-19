@@ -35,10 +35,19 @@ if (!('close' in HTMLDialogElement.prototype)) {
   });
 }
 
-// jsdom has no pointer capture; the press-and-hold buttons call it on press.
-if (!('setPointerCapture' in Element.prototype)) {
-  Object.defineProperty(Element.prototype, 'setPointerCapture', {
+// The press-and-hold buttons capture the pointer on press. jsdom 31.3 added
+// pointer capture, but it throws NotFoundError for any pointer it did not see
+// go down, and the pointers that fireEvent creates are never active. Replace it
+// whether or not jsdom has it, so a press in a test works as it does in a browser.
+for (const name of ['setPointerCapture', 'releasePointerCapture'] as const) {
+  Object.defineProperty(Element.prototype, name, {
     value: () => undefined,
     writable: true,
+    configurable: true,
   });
 }
+Object.defineProperty(Element.prototype, 'hasPointerCapture', {
+  value: () => false,
+  writable: true,
+  configurable: true,
+});
