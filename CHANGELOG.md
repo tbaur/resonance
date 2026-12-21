@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.0.3](https://github.com/tbaur/resonance/compare/v5.0.2...v5.0.3) (2026-12-21)
+
+
+### Bug Fixes
+
+* stop the page flashing and showing false text on reload ([#131](https://github.com/tbaur/resonance/issues/131)) ([a4c802b](https://github.com/tbaur/resonance/commit/a4c802b503d4784089bf0adc05a7cf3fea15ee89))
+
 ## [5.0.2](https://github.com/tbaur/resonance/compare/v5.0.1...v5.0.2) (2026-12-21)
 
 
