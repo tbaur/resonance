@@ -118,7 +118,6 @@ beforeEach(() => {
     sync: null,
     health: null,
     connection: 'connecting',
-    loading: true,
     refreshing: false,
     error: null,
     toast: null,
@@ -353,13 +352,12 @@ describe('loading the fleet', () => {
 
     expect(store().health).toBe(health);
     expect(store().discoveredAt).toBe(9);
-    expect(store().loading).toBe(false);
   });
 
   it('load and refresh surface their errors', async () => {
     listDevices.mockRejectedValue(apiError('Backend down'));
     await store().load();
-    expect(store()).toMatchObject({ loading: false, error: 'Backend down' });
+    expect(store().error).toBe('Backend down');
 
     refreshDevices.mockRejectedValue(new Error('network'));
     await store().refresh();

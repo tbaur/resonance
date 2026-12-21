@@ -27,7 +27,7 @@ beforeEach(() => {
 });
 
 vi.mock('@/hooks/useLiveFleet', () => ({
-  useLiveFleet: () => undefined,
+  useLiveFleet: () => true,
 }));
 
 vi.mock('@/components/FleetPage', () => ({

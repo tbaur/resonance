@@ -9,6 +9,7 @@
  */
 
 import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { dropHandoff } from '@/lib/reloadHandoff';
 
 interface Props {
   children: ReactNode;
@@ -27,6 +28,8 @@ export class ErrorBoundary extends Component<Props, State> {
 
   componentDidCatch(error: Error, info: ErrorInfo): void {
     console.error('ui_error', error, info);
+    // The data may be what broke the page, so a reload must not bring it back.
+    dropHandoff();
   }
 
   private retry = (): void => {

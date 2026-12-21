@@ -5,15 +5,17 @@
  * See LICENSE file for full license text
  *
  * Holds the server-sent event stream open, applies fleet payloads, and falls
- * back to REST while the stream is down.
+ * back to REST while the stream is down. The first fleet is already in the
+ * store when this mounts.
  */
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FleetHealthResponse, PlayerStatus, SyncState } from '@/api/types';
 import { useFleetStore } from '@/store/fleetStore';
 import { api } from '@/api/client';
 import { REQUEST_HEADER, reportSessionLost } from '@/api/auth';
 import { isFleetHealth, isPlayerStatus, isRecord, isSyncState } from '@/api/shapes';
+import { noteStream } from '@/lib/reloadHandoff';
 import { noteServerTime } from '@/lib/serverClock';
 
 type FleetEvent =
@@ -38,6 +40,12 @@ const DEFAULT_KEEPALIVE_MS = 15_000;
  * never closed. It is dropped and opened again.
  */
 const IDLE_KEEPALIVES = 2.5;
+/**
+ * How long the stream may be missing before the page says so. On a LAN it opens
+ * within a few milliseconds, and a page that is being reloaded loses it just
+ * before it goes away. Saying it at once would only flash.
+ */
+const NOTICE_MS = 500;
 
 /** The server refused this browser: its session cookie no longer works. */
 class StreamUnauthorized extends Error {}
@@ -149,7 +157,7 @@ function connectWithBackoff(
 
   const open = () => {
     if (signal.aborted) return;
-    onState(attempt === 0 ? 'connecting' : 'reconnecting');
+    if (attempt > 0) onState('reconnecting');
     stream = new AbortController();
     const linked = stream;
     // A function, so each check reads the signals now, after the awaits above it.
@@ -196,18 +204,38 @@ function connectWithBackoff(
   open();
 }
 
-export function useLiveFleet(): void {
+/**
+ * Run the live stream for as long as the caller is mounted. Returns true once
+ * the page can show the connection as it is: the first attempt has an outcome
+ * or is slow, or a reloaded page still shows the one it had.
+ */
+export function useLiveFleet(): boolean {
   const setFleet = useFleetStore((s) => s.setFleet);
   const upsertDevice = useFleetStore((s) => s.upsertDevice);
   const setConnection = useFleetStore((s) => s.setConnection);
   const setSync = useFleetStore((s) => s.setSync);
   const setHealth = useFleetStore((s) => s.setHealth);
   const load = useFleetStore((s) => s.load);
+  const [settled, setSettled] = useState(() => useFleetStore.getState().connection === 'live');
   const pollFallback = useRef<number | undefined>(undefined);
 
   useEffect(() => {
-    void load();
     const controller = new AbortController();
+    let notice: number | undefined;
+    const show = (state: StreamState) => {
+      window.clearTimeout(notice);
+      notice = undefined;
+      setConnection(state);
+      setSettled(true);
+    };
+    let missing: StreamState = 'connecting';
+    const showIfItLasts = (state: StreamState) => {
+      missing = state;
+      notice ??= window.setTimeout(() => {
+        show(missing);
+      }, NOTICE_MS);
+    };
+    showIfItLasts('connecting');
 
     connectWithBackoff(
       (event) => {
@@ -227,7 +255,12 @@ export function useLiveFleet(): void {
         if (event.health) setHealth(event.health);
       },
       (state) => {
-        setConnection(state);
+        noteStream(state === 'live');
+        if (state === 'reconnecting' && useFleetStore.getState().connection === 'live') {
+          showIfItLasts(state);
+        } else {
+          show(state);
+        }
         if (state === 'reconnecting' || state === 'offline') {
           if (!pollFallback.current) {
             pollFallback.current = window.setInterval(() => {
@@ -244,7 +277,10 @@ export function useLiveFleet(): void {
 
     return () => {
       controller.abort();
+      window.clearTimeout(notice);
       if (pollFallback.current) window.clearInterval(pollFallback.current);
     };
   }, [load, setConnection, setFleet, setHealth, setSync, upsertDevice]);
+
+  return settled;
 }

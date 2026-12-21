@@ -139,7 +139,6 @@ describe('PlayerDetailPage maintenance', () => {
       sync: null,
       health: null,
       connection: 'live',
-      loading: false,
       refreshing: false,
       error: null,
       toast: null,
@@ -348,15 +347,8 @@ describe('PlayerDetailPage maintenance', () => {
     expect(screen.getByText('Last seen').nextElementSibling).toHaveTextContent(/ago|just now/);
   });
 
-  it('shows loading, not "not found", while the fleet is still loading', () => {
-    useFleetStore.setState({ devices: [], loading: true });
-    renderPlayer();
-    expect(screen.getByText('Loading player…')).toBeInTheDocument();
-    expect(screen.queryByText(/Player not found/)).not.toBeInTheDocument();
-  });
-
   it('reads nothing from the server for a player the fleet does not have', async () => {
-    useFleetStore.setState({ devices: [], loading: false });
+    useFleetStore.setState({ devices: [] });
     renderPlayer();
     expect(await screen.findByText(/Player not found/)).toBeInTheDocument();
     expect(getQueue).not.toHaveBeenCalled();

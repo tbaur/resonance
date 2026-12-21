@@ -131,7 +131,6 @@ describe('HousePage actions', () => {
       sync: syncWithGroup,
       health: null,
       connection: 'live',
-      loading: false,
       refreshing: false,
       error: null,
       toast: null,

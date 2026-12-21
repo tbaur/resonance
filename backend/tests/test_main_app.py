@@ -69,6 +69,18 @@ async def test_lifespan_starts_and_stops(
             assert api_miss.json()["error"] == "not_found"
             asset = await http.get("/assets/app.js")
             assert asset.status_code == 200
+            # The name holds a hash of the content, so a reload never has to ask again.
+            assert "immutable" in asset.headers["cache-control"]
+            unchanged = await http.get(
+                "/assets/app.js", headers={"If-None-Match": asset.headers["etag"]}
+            )
+            assert unchanged.status_code == 304
+            assert "immutable" in unchanged.headers["cache-control"]
+            missing = await http.get("/assets/gone.js")
+            assert missing.status_code == 404
+            assert "cache-control" not in missing.headers
+            # The page itself names the current files, so it is always checked.
+            assert "immutable" not in spa.headers.get("cache-control", "")
             icon_file = Path(settings.static_dir) / "favicon.svg"
             icon_file.write_text("<svg></svg>", encoding="utf-8")
             icon = await http.get("/favicon.svg")

@@ -47,7 +47,6 @@ function PlayerDetail({ id }: { id: string }) {
   const control = useFleetStore((s) => s.control);
   const toggleMute = useFleetStore((s) => s.toggleMute);
   const health = useFleetStore((s) => s.health);
-  const loading = useFleetStore((s) => s.loading);
 
   const [detailError, setDetailError] = useState<string | null>(null);
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -64,7 +63,7 @@ function PlayerDetail({ id }: { id: string }) {
       <div className="app-shell">
         <Link to="/">← Fleet</Link>
         <div className="empty" style={{ marginTop: 16 }} aria-live="polite">
-          {loading ? 'Loading player…' : 'Player not found. It may have left the network.'}
+          Player not found. It may have left the network.
         </div>
       </div>
     );

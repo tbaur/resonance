@@ -100,7 +100,6 @@ describe('FleetPage sort', () => {
       sync: emptySync,
       health: null,
       connection: 'live',
-      loading: false,
       refreshing: false,
       error: null,
       toast: null,
@@ -213,5 +212,18 @@ describe('FleetPage sort', () => {
         name: 'Sort by player, currently A–Z. Click to switch.',
       }),
     ).toBeInTheDocument();
+  });
+
+  it('says it is discovering players only while a rescan runs', () => {
+    useFleetStore.setState({ devices: [], sync: null, refreshing: false });
+    const { unmount } = renderFleet();
+    expect(screen.getByText(/No players found/)).toBeInTheDocument();
+    expect(screen.queryByText(/Discovering/)).not.toBeInTheDocument();
+    unmount();
+
+    useFleetStore.setState({ refreshing: true });
+    renderFleet();
+    expect(screen.getByText('Discovering players on the LAN…')).toBeInTheDocument();
+    expect(screen.queryByText(/No players found/)).not.toBeInTheDocument();
   });
 });

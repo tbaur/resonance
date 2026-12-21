@@ -27,7 +27,6 @@ import { APP_VERSION, REPO_URL } from '@/version';
 export function FleetPage() {
   const devices = useFleetStore((s) => s.devices);
   const sync = useFleetStore((s) => s.sync);
-  const loading = useFleetStore((s) => s.loading);
   const refreshing = useFleetStore((s) => s.refreshing);
   const connection = useFleetStore((s) => s.connection);
   const error = useFleetStore((s) => s.error);
@@ -63,7 +62,7 @@ export function FleetPage() {
             connection={connection}
             deviceCount={devices.length}
             discoveryMethod={discoveryMethod}
-            loading={loading || refreshing}
+            scanning={refreshing}
           />
           <ValenceLink />
           <button
@@ -80,13 +79,13 @@ export function FleetPage() {
 
       {error && <div className="error-banner">{error}</div>}
 
-      {!loading && devices.length > 0 && <FleetBar />}
+      {devices.length > 0 && <FleetBar />}
 
-      {loading ? (
-        <div className="empty">Discovering players on the LAN…</div>
-      ) : devices.length === 0 ? (
+      {devices.length === 0 ? (
         <div className="empty">
-          No players found. Check that devices are powered on and on the same network, then rescan.
+          {refreshing
+            ? 'Discovering players on the LAN…'
+            : 'No players found. Check that devices are powered on and on the same network, then rescan.'}
         </div>
       ) : (
         <div className="fleet-table" role="table" aria-label="Players">

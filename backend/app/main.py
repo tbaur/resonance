@@ -19,7 +19,13 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import (
+    FileResponse,
+    HTMLResponse,
+    JSONResponse,
+    RedirectResponse,
+    Response,
+)
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -50,6 +56,19 @@ def _resolve_static_dir(settings: Settings) -> Path | None:
     if settings.static_dir:
         return Path(settings.static_dir)
     return None
+
+
+class HashedAssets(StaticFiles):
+    """The built scripts and styles. A changed file gets a new name, so it never goes stale.
+
+    Without this a browser guesses how long a file is fresh, and a reload can
+    wait on the server for a script that it already has.
+    """
+
+    def file_response(self, *args: Any, **kwargs: Any) -> Response:
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        return response
 
 
 # Codes for errors the router raises itself, so the UI can tell them apart.
@@ -386,7 +405,7 @@ def create_app() -> FastAPI:
     if static_dir is not None and static_dir.is_dir():
         assets = static_dir / "assets"
         if assets.is_dir():
-            app.mount("/assets", StaticFiles(directory=assets), name="assets")
+            app.mount("/assets", HashedAssets(directory=assets), name="assets")
 
         def _public_file(name: str, media_type: str | None = None) -> FileResponse | JSONResponse:
             # `name` is a fixed public filename. The request path must not choose it.

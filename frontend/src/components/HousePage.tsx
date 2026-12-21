@@ -26,7 +26,6 @@ import { useFleetStore } from '@/store/fleetStore';
 export function HousePage() {
   const devices = useFleetStore((s) => s.devices);
   const sync = useFleetStore((s) => s.sync);
-  const loading = useFleetStore((s) => s.loading);
   const refreshing = useFleetStore((s) => s.refreshing);
   const toast = useFleetStore((s) => s.toast);
   const setToast = useFleetStore((s) => s.setToast);
@@ -86,19 +85,6 @@ export function HousePage() {
       );
     }
   };
-
-  if (loading && devices.length === 0) {
-    return (
-      <div className="app-shell">
-        <Link to="/" className="card-meta">
-          ← Fleet
-        </Link>
-        <div className="empty" style={{ marginTop: 16 }}>
-          Discovering players…
-        </div>
-      </div>
-    );
-  }
 
   return (
     <div className="app-shell dossier">

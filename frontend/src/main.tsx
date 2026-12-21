@@ -8,10 +8,12 @@
  */
 
 import { StrictMode } from 'react';
+import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router';
 import { App } from '@/App';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
+import { resumeFleet } from '@/store/resumeFleet';
 import '@/styles/global.css';
 
 const root = document.getElementById('root');
@@ -19,12 +21,18 @@ if (!root) {
   throw new Error('Root element #root not found');
 }
 
-createRoot(root).render(
-  <StrictMode>
-    <ErrorBoundary>
-      <BrowserRouter>
-        <App />
-      </BrowserRouter>
-    </ErrorBoundary>
-  </StrictMode>,
-);
+const resumed = resumeFleet();
+
+// Synchronous, because the browser may paint between this script and a scheduled
+// first render. After a reload that would be one empty frame.
+flushSync(() => {
+  createRoot(root).render(
+    <StrictMode>
+      <ErrorBoundary>
+        <BrowserRouter>
+          <App resumed={resumed} />
+        </BrowserRouter>
+      </ErrorBoundary>
+    </StrictMode>,
+  );
+});
