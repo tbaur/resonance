@@ -102,7 +102,8 @@ Variable names and defaults: [CONFIGURATION.md](CONFIGURATION.md).
 ## Multi-room sync notes
 
 - Ungrouping always targets the **primary** with `RemoveSlave` (or legacy `/Sync?remove=`, only for a follower on `:11000`).
-- If the primary is offline, the API tries the slave, then **reparent-ungroup**: briefly `AddSlave` onto another **free/standalone** online player (never a member of another group), then `RemoveSlave` there, and verifies standalone via `/SyncStatus`. It tries at most three donors and gives up after 30 seconds (`reparent_ungroup_gave_up`).
+- If the primary is offline, the API tries the slave, then **reparent-ungroup**: briefly `AddSlave` onto another **free/standalone** online player (never a member of another group), then `RemoveSlave` there, and verifies standalone via `/SyncStatus`. It tries at most three donors and gives up after 30 seconds (`reparent_ungroup_gave_up`). Break all checks once per group whether the primary can be reached, so its followers do not each wait for it.
+- The browser waits up to two minutes for a group change or a Rescan, and 15 seconds for everything else.
 - A failed group change logs `control_failed` with `failure_kind` (for example `bluos_error` or `timeout`), the same as other controls.
 - After a successful leave, freed players are **stopped** so leftover AirPlay/capture sessions clear (primary only when it has no remaining followers).
 - The lead often reports no slaves before the follower drops `master`. The snapshot and fleet row treat that leftover claim as standalone so the row does not stay SYNCED after the group is gone.

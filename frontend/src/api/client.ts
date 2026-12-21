@@ -34,6 +34,12 @@ import {
 
 const BASE = '/api/v1';
 const FETCH_TIMEOUT_MS = 15_000;
+/**
+ * Rescan listens for the whole discovery window (up to 60 s) and then reads each
+ * new player. A group change waits for players to confirm it, and retries the
+ * ones that do not answer. Both can be healthy well past the ordinary limit.
+ */
+const SLOW_FETCH_TIMEOUT_MS = 120_000;
 
 function stringField(body: Record<string, unknown>, key: string): string {
   const value = body[key];
@@ -119,7 +125,7 @@ function seg(value: string | number): string {
 /** The shape for endpoints that answer 204: any body is ignored. */
 const NO_BODY = 'no-body';
 
-type RequestInitWithJson = RequestInit & { json?: unknown };
+type RequestInitWithJson = RequestInit & { json?: unknown; timeoutMs?: number };
 
 /**
  * One API call. Every JSON answer is checked against `shape` before the caller
@@ -149,10 +155,11 @@ async function request(
   headers.set(REQUEST_HEADER, '1');
   const rest: RequestInitWithJson = { ...(init ?? {}) };
   delete rest.json;
+  delete rest.timeoutMs;
   const timeoutController = new AbortController();
   const timeoutId = window.setTimeout(() => {
     timeoutController.abort();
-  }, FETCH_TIMEOUT_MS);
+  }, init?.timeoutMs ?? FETCH_TIMEOUT_MS);
   const userSignal = rest.signal ?? undefined;
   const merged = userSignal ? abortWhenEither(userSignal, timeoutController.signal) : undefined;
   const signal = merged ? merged.signal : timeoutController.signal;
@@ -204,7 +211,12 @@ export const api = {
   links: () => request('/links', undefined, isAppLinks),
   version: () => request('/version', undefined, isVersionInfo),
   listDevices: () => request('/devices', undefined, isDevicesResponse),
-  refreshDevices: () => request('/devices/refresh', { method: 'POST' }, isDevicesResponse),
+  refreshDevices: () =>
+    request(
+      '/devices/refresh',
+      { method: 'POST', timeoutMs: SLOW_FETCH_TIMEOUT_MS },
+      isDevicesResponse,
+    ),
   getDevice: (id: string) => request(`/devices/${seg(id)}`, undefined, isPlayerStatus),
   play: (id: string) => request(`/devices/${seg(id)}/play`, { method: 'POST' }, NO_BODY),
   pause: (id: string) => request(`/devices/${seg(id)}/pause`, { method: 'POST' }, NO_BODY),
@@ -276,6 +288,7 @@ export const api = {
       '/sync/add',
       {
         method: 'POST',
+        timeoutMs: SLOW_FETCH_TIMEOUT_MS,
         json: { master_id: masterId, slave_id: slaveId },
       },
       NO_BODY,
@@ -285,6 +298,7 @@ export const api = {
       '/sync/enable',
       {
         method: 'POST',
+        timeoutMs: SLOW_FETCH_TIMEOUT_MS,
         json: { primary_id: primaryId },
       },
       isSyncEnable,
@@ -294,11 +308,13 @@ export const api = {
       '/sync/remove',
       {
         method: 'POST',
+        timeoutMs: SLOW_FETCH_TIMEOUT_MS,
         json: { master_id: masterId, slave_id: slaveId },
       },
       NO_BODY,
     ),
-  syncBreak: () => request('/sync/break', { method: 'POST' }, isFleetAction),
+  syncBreak: () =>
+    request('/sync/break', { method: 'POST', timeoutMs: SLOW_FETCH_TIMEOUT_MS }, isFleetAction),
   moveQueueItem: (id: string, fromIndex: number, toIndex: number) =>
     request(
       `/devices/${seg(id)}/queue/move`,

@@ -105,6 +105,37 @@ describe('api client', () => {
     vi.useRealTimers();
   });
 
+  it.each([
+    ['refreshDevices', () => api.refreshDevices()],
+    ['syncAdd', () => api.syncAdd('p1', 'p2')],
+    ['syncEnable', () => api.syncEnable('p1')],
+    ['syncRemove', () => api.syncRemove('p1', 'p2')],
+    ['syncBreak', () => api.syncBreak()],
+  ])('gives %s longer than an ordinary request', async (_name, call) => {
+    vi.useFakeTimers();
+    try {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn((_url: string, init?: RequestInit) => {
+          return new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => {
+              reject(new DOMException('Aborted', 'AbortError'));
+            });
+          });
+        }),
+      );
+      const failed = vi.fn();
+      const pending = call().catch(failed);
+      await vi.advanceTimersByTimeAsync(119_000);
+      expect(failed).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1_000);
+      await pending;
+      expect(failed).toHaveBeenCalledWith(expect.objectContaining({ code: 'timeout' }));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('does not treat a caller abort as a timeout', async () => {
     const caller = new AbortController();
     vi.stubGlobal(
