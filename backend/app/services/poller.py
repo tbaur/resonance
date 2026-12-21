@@ -240,8 +240,9 @@ class StatusPoller:
             self._forget_tags(device_id)
             if existing is None:
                 return None
-            player = self._mark_unreachable(existing, _miss(snap))
+            # Before the miss is recorded: opening a drop changes the health log.
             fleet_before = self._fleet_signature()
+            player = self._mark_unreachable(existing, _miss(snap))
             wrote = await self.discovery.update_device(player, expect_revision=revision)
             if not wrote:
                 return self.discovery.get_device(device_id)
@@ -257,8 +258,9 @@ class StatusPoller:
             # and the published fleet, which hold only fleet members.
             return player
         self._remember_tags(device_id, snap)
-        self._record_result(player)
+        # Before the result is recorded: closing a drop changes the health log.
         fleet_before = self._fleet_signature()
+        self._record_result(player)
         if not await self.discovery.update_device(player):
             # A rescan removed it while this read was in flight.
             return player

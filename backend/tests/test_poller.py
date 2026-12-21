@@ -298,6 +298,43 @@ async def test_refresh_one_demotes_stale_follower_and_publishes_fleet(
 
 
 @pytest.mark.asyncio
+async def test_refresh_one_publishes_the_health_log_when_a_drop_opens_or_closes(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stale room is still online, so only the health log shows that it dropped."""
+    client = BluOSClient(settings)
+    discovery = DiscoveryService(settings, client)
+    player = PlayerStatus(id="p1", ip="192.168.1.20", name="K", status="online")
+    discovery._snapshot.devices = [player]
+    discovery._snapshot.endpoints_by_id = {"p1": player.endpoint}
+    events = EventBus()
+    poller = StatusPoller(settings, discovery, client, events)
+    published: list[str] = []
+
+    async def capture(event: str, _payload: object) -> None:
+        published.append(event)
+
+    monkeypatch.setattr(events, "publish", capture)
+    answers = [player, player.model_copy(update={"status": "offline"}), player, player]
+
+    async def load(_target: str, **_kwargs: object) -> PlayerSnapshot:
+        return PlayerSnapshot(answers.pop(0))
+
+    monkeypatch.setattr(client, "load_player", load)
+    await poller.refresh_one("p1")
+    assert published == ["device"]
+    await poller.refresh_one("p1")
+    assert poller.health.snapshot().drops[0].ended_at is None
+    assert published == ["device", "fleet"]
+    await poller.refresh_one("p1")
+    assert poller.health.snapshot().drops[0].ended_at is not None
+    assert published == ["device", "fleet", "fleet"]
+    await poller.refresh_one("p1")
+    assert published == ["device", "fleet", "fleet", "device"]
+    await client.aclose()
+
+
+@pytest.mark.asyncio
 async def test_refresh_one_unknown_returns_none(settings: Settings) -> None:
     client = BluOSClient(settings)
     discovery = DiscoveryService(settings, client)
