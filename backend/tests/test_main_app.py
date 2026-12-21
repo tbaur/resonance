@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import signal
 from pathlib import Path
 from types import FrameType
@@ -80,7 +81,8 @@ async def test_lifespan_starts_and_stops(
             assert missing.status_code == 404
             assert "cache-control" not in missing.headers
             # The page itself names the current files, so it is always checked.
-            assert "immutable" not in spa.headers.get("cache-control", "")
+            assert spa.headers["cache-control"] == "no-cache"
+            assert "cache-control" not in health.headers
             icon_file = Path(settings.static_dir) / "favicon.svg"
             icon_file.write_text("<svg></svg>", encoding="utf-8")
             icon = await http.get("/favicon.svg")
@@ -274,6 +276,44 @@ async def test_root_serves_spa_index_when_built(
             response = await http.get("/")
             assert response.status_code == 200
             assert "ok" in response.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["/", "/index.html", "/players/player-a"])
+async def test_the_page_is_checked_on_every_visit(
+    path: str,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """After an upgrade a visit must load the new page, which names the new scripts."""
+    monkeypatch.setattr("app.main.get_settings", lambda: settings)
+    index = Path(settings.static_dir) / "index.html"
+    index.write_text("<html>old</html>", encoding="utf-8")
+    os.utime(index, (1_000_000_000, 1_000_000_000))
+    transport = ASGITransport(app=create_app())
+    async with AsyncClient(transport=transport, base_url=API_BASE, headers=API_HEADERS) as http:
+        first = await http.get(path)
+        assert first.status_code == 200
+        assert first.headers["cache-control"] == "no-cache"
+
+        for check in (
+            {"If-None-Match": first.headers["etag"]},
+            {"If-Modified-Since": first.headers["last-modified"]},
+        ):
+            unchanged = await http.get(path, headers=check)
+            assert unchanged.status_code == 304
+            assert unchanged.content == b""
+            assert unchanged.headers["cache-control"] == "no-cache"
+            assert unchanged.headers["etag"] == first.headers["etag"]
+            assert unchanged.headers["content-security-policy"] == _DEFAULT_CSP
+
+        # Script names are hashes of a fixed length, so a new page has the same size.
+        index.write_text("<html>new</html>", encoding="utf-8")
+        os.utime(index, (1_000_000_060, 1_000_000_060))
+        upgraded = await http.get(path, headers={"If-None-Match": first.headers["etag"]})
+        assert upgraded.status_code == 200
+        assert upgraded.text == "<html>new</html>"
+        assert upgraded.headers["cache-control"] == "no-cache"
 
 
 @pytest.mark.parametrize(

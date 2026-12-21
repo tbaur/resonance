@@ -71,6 +71,18 @@ class HashedAssets(StaticFiles):
         return response
 
 
+def _page_response(index_html: Path, request: Request) -> Response:
+    """The built page. It names the current scripts, so a browser must check it on every visit.
+
+    Without the header a browser guesses how long the page is fresh, and a visit
+    after an upgrade can run the old scripts. StaticFiles answers that check with
+    a 304 when nothing changed; a plain FileResponse always sends the page again.
+    """
+    response = StaticFiles().file_response(index_html, index_html.stat(), request.scope)
+    response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
 # Codes for errors the router raises itself, so the UI can tell them apart.
 _STATUS_CODES = {404: "not_found", 405: "method_not_allowed"}
 
@@ -396,10 +408,10 @@ def create_app() -> FastAPI:
     )
 
     @app.get("/", response_model=None)
-    async def root() -> FileResponse | HTMLResponse:
+    async def root(request: Request) -> Response:
         """Serve the SPA when built; otherwise a small API home page."""
         if index_html is not None and index_html.is_file():
-            return FileResponse(index_html)
+            return _page_response(index_html, request)
         return HTMLResponse(_api_home_html(settings))
 
     if static_dir is not None and static_dir.is_dir():
@@ -431,13 +443,13 @@ def create_app() -> FastAPI:
             return _public_file("manifest.webmanifest", media_type="application/manifest+json")
 
         @app.get("/{full_path:path}", response_model=None)
-        async def spa_fallback(full_path: str) -> FileResponse | JSONResponse:
+        async def spa_fallback(request: Request, full_path: str) -> Response:
             if full_path.startswith("api/"):
                 return JSONResponse(
                     status_code=404, content=_error_body("not_found", "No such API route")
                 )
             if index_html is not None and index_html.is_file():
-                return FileResponse(index_html)
+                return _page_response(index_html, request)
             return JSONResponse(
                 status_code=404,
                 content=_error_body("ui_not_built", "The UI has not been built"),
