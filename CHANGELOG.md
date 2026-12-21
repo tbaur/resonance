@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.0.4](https://github.com/tbaur/resonance/compare/v5.0.3...v5.0.4) (2026-12-21)
+
+
+### Bug Fixes
+
+* always load the current page after an upgrade ([#133](https://github.com/tbaur/resonance/issues/133)) ([ac6ed9b](https://github.com/tbaur/resonance/commit/ac6ed9b28d0cb6732cb9eca6ca4cb51893d67978))
+
 ## [5.0.3](https://github.com/tbaur/resonance/compare/v5.0.2...v5.0.3) (2026-12-21)
 
 
