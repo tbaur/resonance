@@ -865,10 +865,11 @@ def test_wedge_limit_covers_a_rediscovery(settings: Settings) -> None:
     slow = settings.model_copy(update={"discovery_timeout": 20.0, "device_http_timeout": 5.0})
     client = BluOSClient(slow)
     poller = StatusPoller(slow, DiscoveryService(slow, client), client, EventBus())
-    assert poller.wedge_seconds() > slow.discovery_timeout + 3 * slow.device_http_timeout
-    poller.last_poll_at = time.time() - (slow.discovery_timeout + 10)
+    rediscovery = slow.discovery_timeout + 3 * slow.device_http_timeout
+    # The pass can first wait for a Rescan that is already running.
+    poller.last_pass_at = time.monotonic() - 2 * rediscovery
     assert poller.is_wedged() is False
-    poller.last_poll_at = time.time() - (poller.wedge_seconds() + 1)
+    poller.last_pass_at = time.monotonic() - (poller.wedge_seconds() + 1)
     assert poller.is_wedged() is True
 
 
@@ -937,3 +938,50 @@ async def test_a_read_for_a_player_outside_the_fleet_leaves_the_health_log_alone
     assert "gone" not in poller._status_etags
     assert discovery.get_device("gone") is None
     await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_stuck_reconcile_loop_is_reported_while_players_still_answer(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each player has its own watcher, so a poll says nothing about the reconcile loop."""
+    client = BluOSClient(settings)
+    discovery = DiscoveryService(settings, client)
+    player = PlayerStatus(id="p1", ip="192.168.1.20", name="K", status="online")
+    discovery._snapshot.devices = [player]
+    discovery._snapshot.endpoints_by_id = {"p1": player.endpoint}
+    poller = StatusPoller(settings, discovery, client, EventBus())
+
+    async def load(_target: str, **_kwargs: object) -> PlayerSnapshot:
+        return PlayerSnapshot(player, status_etag="e1")
+
+    monkeypatch.setattr(client, "load_player", load)
+    poller.last_pass_at = time.monotonic() - (poller.wedge_seconds() + 1)
+    await poll_once(poller)
+    assert poller.last_poll_at is not None
+    assert poller.is_wedged() is True
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_first_pass_that_never_finishes_is_reported(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = BluOSClient(settings)
+    poller = StatusPoller(settings, DiscoveryService(settings, client), client, EventBus())
+    entered = asyncio.Event()
+
+    async def hang() -> None:
+        entered.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(poller, "_reconcile", hang)
+    poller.start()
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=5)
+        assert poller.is_wedged() is False
+        monkeypatch.setattr(poller, "wedge_seconds", lambda: -1.0)
+        assert poller.is_wedged() is True
+    finally:
+        await poller.stop()
+        await client.aclose()

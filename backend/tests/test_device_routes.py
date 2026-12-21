@@ -209,7 +209,7 @@ async def test_get_device_and_diagnose(settings: Settings, monkeypatch: pytest.M
 @pytest.mark.asyncio
 async def test_readyz_and_refresh(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
     app, client, _, poller = await app_with_players(settings, monkeypatch)
-    poller.last_poll_at = time.time()
+    poller.last_pass_at = time.monotonic()
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url=API_BASE, headers=API_HEADERS) as http:
@@ -217,7 +217,7 @@ async def test_readyz_and_refresh(settings: Settings, monkeypatch: pytest.Monkey
         assert ready.status_code == 200
         assert ready.json()["status"] == "ok"
         assert "stale_count" in ready.json()["details"]
-        poller.last_poll_at = 1.0
+        poller.last_pass_at = time.monotonic() - (poller.wedge_seconds() + 1)
         stalled = await http.get("/api/v1/readyz")
         assert stalled.status_code == 503
 

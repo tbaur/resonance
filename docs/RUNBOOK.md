@@ -49,7 +49,7 @@ Environment variables: [CONFIGURATION.md](CONFIGURATION.md). Network exposure no
 
 | Endpoint | Purpose |
 |----------|---------|
-| `GET /api/v1/healthz` | Liveness — process up; `status: degraded` when the poller is stopped or has not ticked for longer than a healthy pass can take (15 s plus `RESONANCE_DISCOVERY_TIMEOUT` plus three `RESONANCE_DEVICE_HTTP_TIMEOUT` reads and 5 s of retry backoff, since a pass may include a full rediscovery) |
+| `GET /api/v1/healthz` | Liveness — process up; `status: degraded` when the poller is stopped or its main loop has not finished a pass for longer than a healthy pass can take (15 s plus two rediscoveries, each `RESONANCE_DISCOVERY_TIMEOUT` plus three `RESONANCE_DEVICE_HTTP_TIMEOUT` reads and 5 s of retry backoff, since a pass may wait for a running Rescan and then do its own). Players that still answer do not hide a stuck loop |
 | `GET /api/v1/readyz` | Readiness — 503 under the same conditions. Its `details` hold `device_count`, `last_poll_at`, `last_error_kind` and `last_control_failure_kind` (class or kind only; the message goes to logs, since this endpoint needs no token), `discovery_age_seconds`, `stale_count`, `slow_poll_count`, `sse_dropped_events`, and `sse_subscribers` |
 | `GET /api/v1/version` | Release version |
 | `GET /api/v1/fleet/health` | In-memory poller drop history (this process; 24h window; resets on restart). Also included on SSE `fleet` events |
