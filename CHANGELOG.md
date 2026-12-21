@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.0.2](https://github.com/tbaur/resonance/compare/v5.0.1...v5.0.2) (2026-12-21)
+
+
+### Bug Fixes
+
+* stop false timeouts, missed room updates and hidden poller stalls ([#129](https://github.com/tbaur/resonance/issues/129)) ([88fb19b](https://github.com/tbaur/resonance/commit/88fb19bb7835b5d3e1c833c4e90fb28cedeea424))
+
 ## [5.0.1](https://github.com/tbaur/resonance/compare/v5.0.0...v5.0.1) (2026-12-19)
 
 
