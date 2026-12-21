@@ -4,8 +4,8 @@
 
 | Version | Supported |
 | ------- | --------- |
-| 4.x     | ✅ Active support |
-| < 4.0   | ❌ Not supported |
+| 5.x     | ✅ Active support |
+| < 5.0   | ❌ Not supported |
 
 ## Reporting a Vulnerability
 
@@ -62,4 +62,4 @@ Local development: `make run` (UI `:8765`, API `:8000`). Everyday single process
 
 ---
 
-*Last updated: 2026-08-14*
+*Last updated: 2026-12-21*
