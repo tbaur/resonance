@@ -11,15 +11,20 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SessionGate } from '@/components/SessionGate';
+import { useFleetStore } from '@/store/fleetStore';
 import { must } from './must';
 
 const listDevices = vi.fn();
 const openSession = vi.fn();
+const fleet = { devices: [], discovered_at: 9, discovery_method: 'mdns' };
 
 vi.mock('@/api/client', () => ({
   api: {
     listDevices: (...args: unknown[]): unknown => listDevices(...args),
     openSession: (...args: unknown[]): unknown => openSession(...args),
+    getSync: () => Promise.resolve({ groups: [], standalone_ids: [] }),
+    getFleetHealth: () => Promise.resolve(null),
+    links: () => Promise.resolve({ valence_url: '' }),
   },
 }));
 
@@ -89,7 +94,7 @@ describe('SessionGate token form', () => {
   });
 
   it('opens the app once the token is accepted', async () => {
-    listDevices.mockRejectedValue(await apiError(401));
+    listDevices.mockRejectedValueOnce(await apiError(401)).mockResolvedValue(fleet);
     openSession.mockResolvedValue(undefined);
     renderGate();
 
@@ -98,12 +103,28 @@ describe('SessionGate token form', () => {
 
     expect(await screen.findByText('App content')).toBeInTheDocument();
     expect(openSession).toHaveBeenCalledWith('right');
+    expect(useFleetStore.getState().discoveredAt).toBe(9);
+  });
+
+  it('lets the token be sent again when the browser did not keep the session', async () => {
+    listDevices.mockRejectedValue(await apiError(401));
+    openSession.mockResolvedValue(undefined);
+    renderGate();
+
+    fireEvent.change(await screen.findByLabelText('API token'), { target: { value: 'right' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+
+    await waitFor(() => {
+      expect(listDevices).toHaveBeenCalledTimes(2);
+    });
+    expect(await screen.findByRole('button', { name: 'Continue' })).toBeEnabled();
+    expect(screen.queryByText('App content')).not.toBeInTheDocument();
   });
 });
 
 describe('SessionGate when the API is down', () => {
   it('retries on request and opens once the API answers', async () => {
-    listDevices.mockRejectedValueOnce(await apiError(502)).mockResolvedValue({});
+    listDevices.mockRejectedValueOnce(await apiError(502)).mockResolvedValue(fleet);
     renderGate();
 
     fireEvent.click(await screen.findByRole('button', { name: 'Try again now' }));
@@ -112,7 +133,7 @@ describe('SessionGate when the API is down', () => {
 
   it('retries on its own every few seconds', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    listDevices.mockRejectedValueOnce(new TypeError('Failed to fetch')).mockResolvedValue({});
+    listDevices.mockRejectedValueOnce(new TypeError('Failed to fetch')).mockResolvedValue(fleet);
     renderGate();
 
     await screen.findByRole('heading', { name: 'Can’t reach Resonance' });

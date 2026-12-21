@@ -22,6 +22,8 @@ import type {
   QueueResponse,
   UpgradeStatus,
 } from '@/api/types';
+import { isDiagnose, isQueue, isUpgradeStatus } from '@/api/shapes';
+import { useHandedOverState } from '@/hooks/useHandedOverState';
 import { ownVolumePatch } from '@/lib/mute';
 import { useFleetStore } from '@/store/fleetStore';
 
@@ -59,7 +61,7 @@ function bluetoothView(value: BluetoothResponse): BluetoothView {
 
 /** Play queue, loaded when the page opens. */
 export function usePlayerQueue(id: string, reportError: ReportError) {
-  const [queue, setQueue] = useState<QueueResponse | null>(null);
+  const [queue, setQueue] = useHandedOverState<QueueResponse>(`queue:${id}`, isQueue);
   useEffect(() => {
     if (!id) return;
     const ac = new AbortController();
@@ -74,7 +76,7 @@ export function usePlayerQueue(id: string, reportError: ReportError) {
     return () => {
       ac.abort();
     };
-  }, [id, reportError]);
+  }, [id, reportError, setQueue]);
   return { queue, setQueue };
 }
 
@@ -85,8 +87,8 @@ export function usePlayerQueue(id: string, reportError: ReportError) {
  * `interruptScrapes` first rather than queueing behind them.
  */
 export function usePlayerScrapes(id: string) {
-  const [diag, setDiag] = useState<DiagnoseResponse | null>(null);
-  const [upgrade, setUpgrade] = useState<UpgradeStatus | null>(null);
+  const [diag, setDiag] = useHandedOverState<DiagnoseResponse>(`diagnose:${id}`, isDiagnose);
+  const [upgrade, setUpgrade] = useHandedOverState<UpgradeStatus>(`upgrade:${id}`, isUpgradeStatus);
   const scrapeAbort = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -113,7 +115,7 @@ export function usePlayerScrapes(id: string) {
     return () => {
       ac.abort();
     };
-  }, [id]);
+  }, [id, setDiag, setUpgrade]);
 
   const interruptScrapes = useCallback(() => scrapeAbort.current?.abort(), []);
   return { diag, upgrade, setUpgrade, interruptScrapes };

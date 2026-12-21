@@ -61,7 +61,8 @@ interface FleetState {
   sync: SyncState | null;
   health: FleetHealthResponse | null;
   connection: ConnectionState;
-  loading: boolean;
+  /** Valence's address, or empty when the server has none. */
+  valenceUrl: string;
   refreshing: boolean;
   error: string | null;
   toast: string | null;
@@ -75,6 +76,12 @@ interface FleetState {
   globalVolumeHoldUntil: number;
   /** Ignore stale sync snapshots while BluOS catches up after add or ungroup. */
   syncHoldUntil: number;
+  /**
+   * The first read, before any page is on screen, so a page never mounts empty.
+   * Rejects only when the player list cannot be read: the caller needs to know why.
+   */
+  open: () => Promise<void>;
+  /** Read the fleet over REST. The poll while the event stream is down. */
   load: () => Promise<void>;
   /** Full LAN rediscovery (Rescan). */
   refresh: () => Promise<void>;
@@ -352,14 +359,15 @@ function sleep(ms: number): Promise<void> {
 
 type FleetSnapshot = {
   fleet: DevicesResponse;
-  sync: SyncState;
+  /** Null when it could not be read. */
+  sync: SyncState | null;
   health: FleetHealthResponse | null;
 };
 
 async function fetchSnapshot(
   devices: () => Promise<DevicesResponse>,
   lastHealth: FleetHealthResponse | null,
-): Promise<FleetSnapshot> {
+): Promise<FleetSnapshot & { sync: SyncState }> {
   const [fleet, sync, health] = await Promise.all([
     devices(),
     api.getSync(),
@@ -419,7 +427,7 @@ export const useFleetStore = create<FleetState>((set, get) => ({
   sync: null,
   health: null,
   connection: 'connecting',
-  loading: true,
+  valenceUrl: '',
   refreshing: false,
   error: null,
   toast: null,
@@ -435,7 +443,6 @@ export const useFleetStore = create<FleetState>((set, get) => ({
       devices: dropStaleFollowerClaims(mergedDeviceList(state, devices), state.sync),
       ...prunedHolds(state, devices),
       discoveredAt: discoveredAt ?? state.discoveredAt,
-      loading: false,
       error: null,
     }));
   },
@@ -705,18 +712,33 @@ export const useFleetStore = create<FleetState>((set, get) => ({
     }
   },
 
+  open: async () => {
+    // The event stream repeats sync and health, and the Valence link is an
+    // extra, so none of them may keep the page from opening.
+    const [fleet, sync, health, links] = await Promise.all([
+      api.listDevices(),
+      api.getSync().catch(() => null),
+      api.getFleetHealth().catch(() => null),
+      api.links().catch(() => null),
+    ]);
+    noteServerTime(fleet.server_time);
+    set((state) => ({
+      ...snapshotPatch(state, { fleet, sync, health }, sync !== null && !isStaleSync(state, sync)),
+      valenceUrl: links?.valence_url ?? state.valenceUrl,
+      error: null,
+    }));
+  },
+
   load: async () => {
-    // `load` doubles as the 5s poll while SSE is down. Only show the discovery
-    // placeholder when there is nothing to show, or the fleet blanks every tick.
-    set({ loading: get().devices.length === 0, error: null });
+    // This repeats every few seconds, so an error stays up until a read works.
     try {
       const snapshot = await fetchSnapshot(api.listDevices, get().health);
       set((state) => ({
         ...snapshotPatch(state, snapshot, !isStaleSync(state, snapshot.sync)),
-        loading: false,
+        error: null,
       }));
     } catch (err) {
-      set({ loading: false, error: errorMessage(err, 'Failed to load devices') });
+      set({ error: errorMessage(err, 'Failed to load devices') });
     }
   },
 

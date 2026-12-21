@@ -17,9 +17,10 @@ import { ScrollToTop } from '@/components/ScrollToTop';
 import { SessionGate } from '@/components/SessionGate';
 import { useLiveFleet } from '@/hooks/useLiveFleet';
 
-export function App() {
+/** `resumed`: the store already holds the fleet, from before a reload. */
+export function App({ resumed = false }: { resumed?: boolean }) {
   return (
-    <SessionGate>
+    <SessionGate resumed={resumed}>
       <AppRoutes />
     </SessionGate>
   );
@@ -27,7 +28,8 @@ export function App() {
 
 function AppRoutes() {
   // One live stream for the whole SPA. Pages must not open their own.
-  useLiveFleet();
+  const settled = useLiveFleet();
+  if (!settled) return null;
 
   return (
     <>

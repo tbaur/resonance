@@ -4,7 +4,8 @@
  * Licensed under the Apache License, Version 2.0
  * See LICENSE file for full license text
  *
- * Window scroll resets on the first route and on each navigation.
+ * Window scroll resets on each navigation. The first route keeps its place, so a
+ * reload does not jump.
  */
 
 import { fireEvent, render, screen } from '@testing-library/react';
@@ -20,7 +21,7 @@ describe('ScrollToTop', () => {
     vi.spyOn(window, 'scrollTo').mockImplementation(scrollTo);
   });
 
-  it('scrolls to the top on initial route and when navigating', () => {
+  it('scrolls to the top when navigating, and leaves the first route alone', () => {
     render(
       <MemoryRouter initialEntries={['/']}>
         <ScrollToTop />
@@ -39,8 +40,7 @@ describe('ScrollToTop', () => {
       </MemoryRouter>,
     );
 
-    expect(scrollTo).toHaveBeenCalledWith(0, 0);
-    scrollTo.mockClear();
+    expect(scrollTo).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('link', { name: 'Open player' }));
     expect(screen.getByText('player')).toBeInTheDocument();

@@ -77,7 +77,6 @@ function reset() {
     sync: null,
     health: null,
     connection: 'connecting',
-    loading: true,
     refreshing: false,
     error: null,
     toast: null,
@@ -114,38 +113,22 @@ describe('fleetStore remote sync', () => {
     expect(useFleetStore.getState().devices[0]?.volume).toBe(55);
   });
 
-  it('load keeps the fleet painted while polling with devices present', async () => {
+  it('load keeps an error up until a read works, so it does not blink on every poll', async () => {
     useFleetStore.getState().setFleet([sample]);
-    let release!: (value: unknown) => void;
-    listDevices.mockReturnValue(
-      new Promise((resolve) => {
-        release = resolve;
-      }),
-    );
+    listDevices.mockRejectedValueOnce(new Error('down'));
+    await useFleetStore.getState().load();
+    expect(useFleetStore.getState().error).toBe('Failed to load devices');
 
+    listDevices.mockResolvedValue({
+      devices: [sample],
+      discovered_at: 5,
+      discovery_method: 'mdns',
+    });
     const inFlight = useFleetStore.getState().load();
-    // The 5s SSE-outage poll must not blank the table.
-    expect(useFleetStore.getState().loading).toBe(false);
-
-    release({ devices: [sample], discovered_at: 5, discovery_method: 'mdns' });
+    expect(useFleetStore.getState().error).toBe('Failed to load devices');
+    expect(useFleetStore.getState().devices).toHaveLength(1);
     await inFlight;
-    expect(useFleetStore.getState().loading).toBe(false);
-  });
-
-  it('load still shows the discovery placeholder on a cold start', async () => {
-    let release!: (value: unknown) => void;
-    listDevices.mockReturnValue(
-      new Promise((resolve) => {
-        release = resolve;
-      }),
-    );
-
-    const inFlight = useFleetStore.getState().load();
-    expect(useFleetStore.getState().loading).toBe(true);
-
-    release({ devices: [sample], discovered_at: 5, discovery_method: 'mdns' });
-    await inFlight;
-    expect(useFleetStore.getState().loading).toBe(false);
+    expect(useFleetStore.getState().error).toBeNull();
   });
 
   it('refresh merges holds instead of overwriting local state', async () => {

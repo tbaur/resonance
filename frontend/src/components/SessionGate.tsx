@@ -4,8 +4,10 @@
  * Licensed under the Apache License, Version 2.0
  * See LICENSE file for full license text
  *
- * Renders the app once this browser may call the API. Until then it
- * shows the token form or a notice.
+ * Renders the app once this browser may call the API and the fleet is in the
+ * store, so the first page on screen is the finished one. Until then it is
+ * blank, or shows the token form or a notice. A reloaded page already has the
+ * fleet, so it renders at once and checks access while it is on screen.
  */
 
 import {
@@ -19,6 +21,8 @@ import {
 import { onSessionLost } from '@/api/auth';
 import { api } from '@/api/client';
 import { ApiError } from '@/api/types';
+import { dropHandoff, noteFreshRead } from '@/lib/reloadHandoff';
+import { useFleetStore } from '@/store/fleetStore';
 
 /** How often to look for the API again while it is not answering. */
 const RETRY_MS = 5000;
@@ -36,15 +40,17 @@ function isUnauthorized(err: unknown): boolean {
 }
 
 /**
- * Ready when this browser can call the API, `token` on a 401, `refused` on
+ * Read the fleet into the store. Ready when that works, `token` on a 401, `refused` on
  * another 400 or 403 (such as a host name the server does not answer to), and
  * `unreachable` when the server did not answer.
  */
 async function probe(): Promise<GateState> {
   try {
-    await api.listDevices();
+    await useFleetStore.getState().open();
+    noteFreshRead();
     return { kind: 'ready' };
   } catch (err) {
+    dropHandoff();
     if (isUnauthorized(err)) return { kind: 'token' };
     if (err instanceof ApiError && (err.status === 400 || err.status === 403)) {
       return { kind: 'refused', message: err.message, code: err.code };
@@ -54,8 +60,14 @@ async function probe(): Promise<GateState> {
 }
 
 /** Renders `children` once the API accepts this browser; until then, the token form or a notice. */
-export function SessionGate({ children }: { children: ReactNode }) {
-  const [state, setState] = useState<GateState>({ kind: 'checking' });
+export function SessionGate({
+  children,
+  resumed = false,
+}: {
+  children: ReactNode;
+  resumed?: boolean;
+}) {
+  const [state, setState] = useState<GateState>({ kind: resumed ? 'ready' : 'checking' });
   const [retrying, setRetrying] = useState(false);
   const inFlight = useRef(false);
 
@@ -78,6 +90,7 @@ export function SessionGate({ children }: { children: ReactNode }) {
   useEffect(
     () =>
       onSessionLost(() => {
+        dropHandoff();
         setState({ kind: 'token' });
       }),
     [],
@@ -101,8 +114,8 @@ export function SessionGate({ children }: { children: ReactNode }) {
   }
   return (
     <TokenForm
-      onAccepted={() => {
-        setState({ kind: 'ready' });
+      onAccepted={async () => {
+        setState(await probe());
       }}
     />
   );
@@ -167,7 +180,7 @@ function RefusedNotice({
   );
 }
 
-function TokenForm({ onAccepted }: { onAccepted: () => void }) {
+function TokenForm({ onAccepted }: { onAccepted: () => Promise<void> }) {
   const [token, setToken] = useState('');
   const [visible, setVisible] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -184,7 +197,8 @@ function TokenForm({ onAccepted }: { onAccepted: () => void }) {
     setError('');
     try {
       await api.openSession(value);
-      onAccepted();
+      await onAccepted();
+      setBusy(false);
     } catch (err) {
       setError(
         isUnauthorized(err)

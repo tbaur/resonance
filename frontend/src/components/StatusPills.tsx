@@ -15,17 +15,18 @@ interface StatusPillsProps {
   connection: ConnectionState;
   deviceCount: number;
   discoveryMethod: string;
-  loading: boolean;
+  /** A Rescan is running. */
+  scanning: boolean;
 }
 
 export function StatusPills({
   connection,
   deviceCount,
   discoveryMethod,
-  loading,
+  scanning,
 }: StatusPillsProps) {
   const discovery = discoveryLabel(discoveryMethod);
-  const playersLabel = loading ? 'Scanning…' : playerCountLabel(deviceCount);
+  const playersLabel = scanning ? 'Scanning…' : playerCountLabel(deviceCount);
 
   return (
     <div className="status-pills" role="status" aria-live="polite">
@@ -42,7 +43,7 @@ export function StatusPills({
         title={discovery ? `Network discovery via ${discovery}` : 'Players currently on the LAN'}
       >
         {playersLabel}
-        {discovery && !loading ? <span className="pill-muted"> / via {discovery}</span> : null}
+        {discovery && !scanning ? <span className="pill-muted"> / via {discovery}</span> : null}
       </span>
     </div>
   );

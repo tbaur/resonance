@@ -175,8 +175,8 @@ describe('useLiveFleet reconnects', () => {
       useLiveFleet();
     });
     await advance(0);
-    expect(states()).toEqual(['connecting', 'live', 'reconnecting']);
-    expect(load).toHaveBeenCalledTimes(1);
+    expect(states()).toEqual(['live', 'reconnecting']);
+    expect(load).not.toHaveBeenCalled();
 
     // First retry is 1s out. The REST poll runs every 5s until then.
     await advance(1000);
@@ -184,7 +184,61 @@ describe('useLiveFleet reconnects', () => {
     expect(states().slice(-2)).toEqual(['reconnecting', 'live']);
 
     await advance(10_000);
-    expect(load).toHaveBeenCalledTimes(1);
+    expect(load).not.toHaveBeenCalled();
+    unmount();
+  });
+
+  it('settles as soon as the first connection attempt has an outcome', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(openStream()));
+    const live = renderHook(() => useLiveFleet());
+    expect(live.result.current).toBe(false);
+    await advance(0);
+    expect(live.result.current).toBe(true);
+    live.unmount();
+
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
+    const down = renderHook(() => useLiveFleet());
+    await advance(0);
+    expect(down.result.current).toBe(true);
+    down.unmount();
+  });
+
+  it('says that a live stream dropped only once the drop lasts', async () => {
+    useFleetStore.setState({
+      setConnection: useFleetStore.getInitialState().setConnection,
+      connection: 'connecting',
+    });
+    const connection = () => useFleetStore.getState().connection;
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce({
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          body: endedStream([]),
+        })
+        .mockRejectedValue(new TypeError('Failed to fetch')),
+    );
+    const { unmount } = renderHook(() => useLiveFleet());
+    // A page that is being reloaded loses its stream here, and must not say so.
+    await advance(0);
+    await advance(499);
+    expect(connection()).toBe('live');
+    await advance(1);
+    expect(connection()).toBe('reconnecting');
+    unmount();
+  });
+
+  it('does not keep the page waiting for a stream that never answers', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockReturnValue(new Promise(() => undefined)));
+    const { result, unmount } = renderHook(() => useLiveFleet());
+    await advance(499);
+    expect(result.current).toBe(false);
+    await advance(1);
+    expect(result.current).toBe(true);
+    expect(states()).toEqual(['connecting']);
     unmount();
   });
 
@@ -248,7 +302,7 @@ describe('useLiveFleet reconnects', () => {
       useLiveFleet();
     });
     await advance(0);
-    expect(states()).toEqual(['connecting', 'live']);
+    expect(states()).toEqual(['live']);
     // Two and a half keepalive intervals of silence.
     await advance(24_999);
     expect(fetchMock).toHaveBeenCalledTimes(1);

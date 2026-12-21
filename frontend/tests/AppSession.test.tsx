@@ -15,7 +15,7 @@ import { App } from '@/App';
 import { reportSessionLost } from '@/api/auth';
 
 vi.mock('@/hooks/useLiveFleet', () => ({
-  useLiveFleet: () => undefined,
+  useLiveFleet: () => true,
 }));
 
 vi.mock('@/components/FleetPage', () => ({
@@ -81,6 +81,11 @@ describe('API session', () => {
   it('asks for a token on a 401, and sends the typed one', async () => {
     const fetchMock = vi
       .fn()
+      .mockResolvedValue(respond(200))
+      // The first read is four requests at once, and each is refused.
+      .mockResolvedValueOnce(respond(401))
+      .mockResolvedValueOnce(respond(401))
+      .mockResolvedValueOnce(respond(401))
       .mockResolvedValueOnce(respond(401))
       .mockResolvedValueOnce(respond(204));
     vi.stubGlobal('fetch', fetchMock);
@@ -93,11 +98,13 @@ describe('API session', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
 
     expect(await screen.findByText('Fleet')).toBeInTheDocument();
-    expect(call(fetchMock, 1)).toEqual({
+    expect(call(fetchMock, 4)).toEqual({
       url: '/api/v1/session',
       method: 'POST',
       auth: 'Bearer typed-token',
     });
+    // The fleet is read with the new session before the page opens.
+    expect(call(fetchMock, 5)).toEqual({ url: '/api/v1/devices', method: 'GET', auth: null });
   });
 
   it('asks for the token again when the session stops working', async () => {

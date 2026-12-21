@@ -8,7 +8,7 @@
  * runs the Vitest jsdom tests.
  */
 
-import { loadEnv } from 'vite';
+import { loadEnv, type Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 import path from 'node:path';
@@ -30,11 +30,32 @@ function refuseBundledToken(mode: string): void {
   }
 }
 
+/**
+ * Hold the first paint until the app has rendered. The script is a module, so
+ * the browser may otherwise paint the empty page while it checks its cache for
+ * the file, and a reload blinks. Vite drops the attribute from index.html, so
+ * it is added to the finished page.
+ */
+function renderBlockingEntry(): Plugin {
+  const entry = '<script type="module" crossorigin';
+  return {
+    name: 'render-blocking-entry',
+    apply: 'build',
+    transformIndexHtml: {
+      order: 'post',
+      handler: (html) => {
+        if (!html.includes(entry)) throw new Error('index.html has no module script to block on');
+        return html.replace(entry, '<script type="module" blocking="render" crossorigin');
+      },
+    },
+  };
+}
+
 export default defineConfig(({ command, mode }) => {
   // Only a build writes a bundle that others can download.
   if (command === 'build') refuseBundledToken(mode);
   return {
-    plugins: [react()],
+    plugins: [react(), renderBlockingEntry()],
     resolve: {
       alias: {
         '@': path.resolve(rootDir, './src'),

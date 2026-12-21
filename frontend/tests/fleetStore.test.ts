@@ -58,7 +58,6 @@ describe('fleetStore', () => {
       discoveryMethod: '',
       sync: null,
       connection: 'connecting',
-      loading: true,
       refreshing: false,
       error: null,
       toast: null,
@@ -77,7 +76,6 @@ describe('fleetStore', () => {
     const state = useFleetStore.getState();
     expect(state.devices).toHaveLength(1);
     expect(state.discoveredAt).toBe(123);
-    expect(state.loading).toBe(false);
   });
 
   it('sets all volumes locally', () => {

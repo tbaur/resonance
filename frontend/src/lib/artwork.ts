@@ -44,3 +44,25 @@ export function playerArtSrc(deviceId: string, image: string | null | undefined)
   const params = new URLSearchParams({ image: value });
   return `/api/v1/devices/${encodeURIComponent(deviceId)}/art?${params.toString()}`;
 }
+
+const COPY_PREFIX = 'data:image/jpeg;base64,';
+
+export function isArtworkCopy(value: unknown): value is string {
+  return typeof value === 'string' && value.startsWith(COPY_PREFIX);
+}
+
+/** The cover on screen as a small data URL, or undefined while none is loaded. */
+export function artworkCopy(img: HTMLImageElement | null): string | undefined {
+  if (!img?.complete || !img.naturalWidth || !img.naturalHeight || !img.clientWidth)
+    return undefined;
+  const shownPixels = img.clientWidth * window.devicePixelRatio;
+  const scale = Math.min(1, shownPixels / Math.min(img.naturalWidth, img.naturalHeight));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(img.naturalWidth * scale);
+  canvas.height = Math.round(img.naturalHeight * scale);
+  const context = canvas.getContext('2d');
+  if (!context) return undefined;
+  context.drawImage(img, 0, 0, canvas.width, canvas.height);
+  const copy = canvas.toDataURL('image/jpeg', 0.85);
+  return isArtworkCopy(copy) ? copy : undefined;
+}

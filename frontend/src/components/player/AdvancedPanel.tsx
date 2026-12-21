@@ -63,7 +63,7 @@ export function AdvancedPanel(props: AdvancedPanelProps) {
       <summary>
         <h2>Advanced</h2>
         <span className="card-meta">
-          queue {queue?.count ?? 0}
+          {queue ? `queue ${queue.count}` : 'queue'}
           {loaded ? (
             <>
               <MetaSep />
