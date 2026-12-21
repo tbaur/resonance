@@ -107,7 +107,7 @@ Device HTTP reads retry with jittered backoff after a timeout or a connection er
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `RESONANCE_SSE_KEEPALIVE_SECONDS` | `15` | Keepalive interval on `GET /api/v1/events`. The response names it in `X-Resonance-Keepalive`, and the UI drops and reopens a stream that sends nothing for two and a half intervals |
-| `RESONANCE_SSE_QUEUE_SIZE` | `32` | Per-subscriber SSE queue size (drop-oldest under backpressure) |
+| `RESONANCE_SSE_QUEUE_SIZE` | `32` | Per-subscriber SSE queue size. When a slow browser fills it, the server replaces the backlog with one full snapshot |
 
 Every event carries `sent_at`, the server's clock, and `GET /api/v1/devices` carries `server_time`. The UI places `secs_at` readings on that clock, so a browser with a wrong clock still shows the right playhead.
 

@@ -3,11 +3,12 @@
 # Licensed under the Apache License, Version 2.0
 # See LICENSE file for full license text
 
-"""The event bus delivers, drops the oldest event under pressure, and stops cleanly."""
+"""The event bus delivers, resyncs a subscriber that falls behind, and stops cleanly."""
 
 from __future__ import annotations
 
 import asyncio
+import json
 
 import pytest
 
@@ -36,15 +37,30 @@ async def test_event_bus_publish_and_subscribe() -> None:
 
 
 @pytest.mark.asyncio
-async def test_event_bus_backpressure_drops_oldest() -> None:
-    bus = EventBus(max_queue_size=1)
-    queue = await _subscribe(bus)
-    await bus.publish("a", 1)
-    await bus.publish("b", 2)
-    payload = await asyncio.wait_for(queue.get(), timeout=1)
-    assert '"b"' in payload
-    assert bus.dropped_events >= 1
-    await bus.unsubscribe(queue)
+async def test_a_full_queue_is_replaced_by_a_fresh_snapshot() -> None:
+    """Dropping one event could lose a room change that no later event repeats."""
+    bus = EventBus(max_queue_size=2)
+    rooms = ["a", "b"]
+    slow, _initial = await bus.subscribe_with_snapshot("fleet", lambda: {"rooms": list(rooms)})
+    keeping_up = await _subscribe(bus)
+
+    rooms.remove("b")
+    await bus.publish("fleet", {"rooms": ["a"]})
+    await keeping_up.get()
+    await bus.publish("device", {"id": "a", "volume": 1})
+    await keeping_up.get()
+    await bus.publish("device", {"id": "a", "volume": 2})
+
+    resync = json.loads(slow.get_nowait() or "")
+    assert (resync["type"], resync["data"]) == ("fleet", {"rooms": ["a"]})
+    assert slow.empty()
+    assert bus.dropped_events == 3
+    # Later events follow the snapshot as usual, and the other browser saw no resync.
+    await bus.publish("device", {"id": "a", "volume": 3})
+    assert json.loads(slow.get_nowait() or "")["data"]["volume"] == 3
+    assert json.loads(keeping_up.get_nowait() or "")["data"]["volume"] == 2
+    await bus.unsubscribe(slow)
+    await bus.unsubscribe(keeping_up)
 
 
 @pytest.mark.asyncio
@@ -134,7 +150,6 @@ async def test_event_bus_subscriber_count_live() -> None:
 
 @pytest.mark.asyncio
 async def test_every_event_carries_the_server_clock() -> None:
-    import json
     import time
 
     bus = EventBus()
