@@ -3,7 +3,7 @@
 # Licensed under the Apache License, Version 2.0
 # See LICENSE file for full license text
 
-"""In-process event bus for SSE fan-out with backpressure."""
+"""In-process event bus for SSE fan-out. A subscriber that falls behind is resynced."""
 
 from __future__ import annotations
 
@@ -22,7 +22,8 @@ EventQueue = asyncio.Queue[str | None]
 
 class EventBus:
     def __init__(self, max_queue_size: int = 32) -> None:
-        self._subscribers: set[EventQueue] = set()
+        # Each queue with the snapshot that replaces its backlog when it overflows.
+        self._subscribers: dict[EventQueue, Callable[[], str]] = {}
         self._lock = asyncio.Lock()
         self._max_queue_size = max_queue_size
         self._closed = False
@@ -41,9 +42,13 @@ class EventBus:
         async with self._lock:
             if self._closed:
                 return queue, None
+
+            def resync() -> str:
+                return _encode(event_type, snapshot())
+
             # Encode first: if the snapshot raises, no queue is left subscribed.
-            payload = _encode(event_type, snapshot())
-            self._subscribers.add(queue)
+            payload = resync()
+            self._subscribers[queue] = resync
             return queue, payload
 
     @property
@@ -52,13 +57,15 @@ class EventBus:
 
     async def unsubscribe(self, queue: EventQueue) -> None:
         async with self._lock:
-            self._subscribers.discard(queue)
+            self._subscribers.pop(queue, None)
 
     def close(self) -> None:
         """End every subscriber stream so the server can stop. Safe to call twice."""
         self._closed = True
-        for queue in list(self._subscribers):
-            _put_dropping_oldest(queue, None)
+        for queue in self._subscribers:
+            if queue.full():
+                queue.get_nowait()
+            queue.put_nowait(None)
 
     async def publish(self, event_type: str, data: Any) -> None:
         # Hold the lock across encode and enqueue so a subscriber cannot copy a
@@ -67,19 +74,30 @@ class EventBus:
             # After close, a drop-oldest could evict the stop marker.
             if self._closed:
                 return
-            self._fanout(list(self._subscribers), _encode(event_type, data))
+            payload = _encode(event_type, data)
+            for queue, resync in self._subscribers.items():
+                self._deliver(queue, payload, resync)
 
-    def _fanout(self, subscribers: list[EventQueue], payload: str) -> None:
-        for queue in subscribers:
-            # Drop oldest then push — never block the poller
-            if _put_dropping_oldest(queue, payload):
-                continue
-            self.dropped_events += 1
-            logger.warning(
-                "sse_drop_subscriber subscribers=%s dropped_total=%s",
-                len(subscribers),
-                self.dropped_events,
-            )
+    def _deliver(self, queue: EventQueue, payload: str, resync: Callable[[], str]) -> None:
+        """Enqueue without blocking the poller.
+
+        Events are changes, and a browser cannot tell that one is missing: a
+        dropped room change would stay wrong until something repeated it. So a
+        full queue is emptied and gets the current state instead. Publishers store
+        a change before they publish it, so that state includes ``payload``.
+        """
+        try:
+            queue.put_nowait(payload)
+            return
+        except asyncio.QueueFull:
+            pass
+        self.dropped_events += _drain(queue) + 1
+        queue.put_nowait(resync())
+        logger.warning(
+            "sse_resync_subscriber subscribers=%s dropped_total=%s",
+            len(self._subscribers),
+            self.dropped_events,
+        )
 
 
 def _encode(event_type: str, data: Any) -> str:
@@ -88,16 +106,10 @@ def _encode(event_type: str, data: Any) -> str:
     return json.dumps({"type": event_type, "data": data, "sent_at": time.time()}, default=str)
 
 
-def _put_dropping_oldest(queue: EventQueue, item: str | None) -> bool:
-    """Enqueue without blocking. Returns False when something had to be dropped."""
-    try:
-        queue.put_nowait(item)
-        return True
-    except asyncio.QueueFull:
-        pass
-    try:
+def _drain(queue: EventQueue) -> int:
+    """Empty the queue and return how many items it held."""
+    dropped = 0
+    while not queue.empty():
         queue.get_nowait()
-        queue.put_nowait(item)
-    except (asyncio.QueueEmpty, asyncio.QueueFull):
-        pass
-    return False
+        dropped += 1
+    return dropped

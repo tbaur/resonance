@@ -17,6 +17,9 @@ from app.validators import DEFAULT_BLUOS_PORT, format_endpoint
 
 logger = logging.getLogger(__name__)
 
+# Transport failures where the player never received the request.
+_NO_CONNECTION = frozenset({"ConnectTimeout", "ConnectError"})
+
 
 class BluOSSyncMixin(BluOSStatusMixin):
     # Orphan ungroup verification (BluOS may need a short settle after RemoveSlave).
@@ -47,6 +50,18 @@ class BluOSSyncMixin(BluOSStatusMixin):
             self.settings,
             context or "bluos",
         ).ok
+
+    async def is_reachable(self, endpoint: str) -> bool:
+        """False only when no connection to the player can be made.
+
+        One attempt. A player that is slow, or answers with an error, may still
+        take a command, so it counts as reachable.
+        """
+        resolved = self._resolve_target(endpoint)
+        if not resolved:
+            return False
+        _body, failure = await self._read(format_endpoint(*resolved), "/SyncStatus", retries=1)
+        return failure not in _NO_CONNECTION
 
     async def player_is_ungrouped(self, endpoint: str) -> bool | None:
         """Return True if standalone, False if still has a master, None if unreachable."""
@@ -155,11 +170,14 @@ class BluOSSyncMixin(BluOSStatusMixin):
         slave_target: str,
         *,
         donor_endpoints: list[str] | None = None,
+        try_master: bool = True,
     ) -> bool:
         """Remove slave from a sync group.
 
         Prefer ``RemoveSlave`` on the primary. If the primary is offline (orphaned
         reconnecting group), try the slave, then reparent onto a live donor and remove.
+        Pass ``try_master=False`` when the primary is known to be off, so each
+        follower does not wait out the same connect timeouts.
         """
         master = self._resolve_target(master_target)
         slave = self._resolve_target(slave_target)
@@ -181,7 +199,9 @@ class BluOSSyncMixin(BluOSStatusMixin):
                     return True
             return False
 
-        if await _try_remove(master_ep) or await _try_remove(slave_ep):
+        if try_master and await _try_remove(master_ep):
+            return True
+        if await _try_remove(slave_ep):
             return True
 
         # Dead primary leaves slaves stuck with reconnecting=true; API self-unjoin

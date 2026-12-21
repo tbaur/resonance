@@ -126,7 +126,10 @@ class StatusPoller:
         self._sync_read_at: dict[str, float] = {}
         self._last_status_at: dict[str, float] = {}
         self.running = False
+        # Any player's read, for /readyz. It says nothing about the reconcile loop.
         self.last_poll_at: float | None = None
+        # Monotonic time of the last completed reconcile pass, or of the start.
+        self.last_pass_at: float | None = None
         # Full text stays process-local (logs only); `last_error_kind` is the
         # exception class name, safe to expose on the unauthenticated /readyz.
         self.last_error: str | None = None
@@ -134,22 +137,27 @@ class StatusPoller:
         self.last_control_failure_kind: str | None = None
 
     def wedge_seconds(self) -> float:
-        """How long the reconcile loop may go without a tick before it counts as stuck.
+        """How long the reconcile loop may go without a full pass before it counts as stuck.
 
-        A healthy pass can include one rediscovery, so the limit covers the
-        browse window plus the slowest enrich read.
+        A healthy pass can wait for a Rescan that is already running and then do
+        its own rediscovery, so the limit covers two of them: each is the browse
+        window plus the slowest enrich read.
         """
         enrich = _ENRICH_READ_ATTEMPTS * self.settings.device_http_timeout + _ENRICH_BACKOFF_SECONDS
-        return _WEDGE_BASE_SECONDS + self.settings.discovery_timeout + enrich
+        return _WEDGE_BASE_SECONDS + 2 * (self.settings.discovery_timeout + enrich)
 
     def is_wedged(self) -> bool:
-        """True when the reconcile task has died or stopped ticking."""
+        """True when the reconcile task has died or stopped completing passes.
+
+        Players keep answering while the loop is stuck, because each has its own
+        watcher. Only the loop itself can show that it is alive.
+        """
         task = self._task
         if task is not None and task.done() and not self._stop.is_set():
             return True
-        if self.last_poll_at is None:
+        if self.last_pass_at is None:
             return False
-        return time.time() - self.last_poll_at > self.wedge_seconds()
+        return time.monotonic() - self.last_pass_at > self.wedge_seconds()
 
     def presence_counts(self) -> tuple[int, int]:
         devices = self.discovery.snapshot.devices
@@ -165,6 +173,7 @@ class StatusPoller:
         if self._task and not self._task.done():
             return
         self._stop.clear()
+        self.last_pass_at = time.monotonic()
         self._task = asyncio.create_task(self._run(), name="status-poller")
         self.running = True
 
@@ -231,8 +240,9 @@ class StatusPoller:
             self._forget_tags(device_id)
             if existing is None:
                 return None
-            player = self._mark_unreachable(existing, _miss(snap))
+            # Before the miss is recorded: opening a drop changes the health log.
             fleet_before = self._fleet_signature()
+            player = self._mark_unreachable(existing, _miss(snap))
             wrote = await self.discovery.update_device(player, expect_revision=revision)
             if not wrote:
                 return self.discovery.get_device(device_id)
@@ -248,8 +258,9 @@ class StatusPoller:
             # and the published fleet, which hold only fleet members.
             return player
         self._remember_tags(device_id, snap)
-        self._record_result(player)
+        # Before the result is recorded: closing a drop changes the health log.
         fleet_before = self._fleet_signature()
+        self._record_result(player)
         if not await self.discovery.update_device(player):
             # A rescan removed it while this read was in flight.
             return player
@@ -354,6 +365,7 @@ class StatusPoller:
             try:
                 await self._reconcile()
                 self.last_poll_at = time.time()
+                self.last_pass_at = time.monotonic()
                 self.last_error = None
                 self.last_error_kind = None
             except Exception as exc:  # noqa: BLE001

@@ -49,7 +49,7 @@ Environment variables: [CONFIGURATION.md](CONFIGURATION.md). Network exposure no
 
 | Endpoint | Purpose |
 |----------|---------|
-| `GET /api/v1/healthz` | Liveness — process up; `status: degraded` when the poller is stopped or has not ticked for longer than a healthy pass can take (15 s plus `RESONANCE_DISCOVERY_TIMEOUT` plus three `RESONANCE_DEVICE_HTTP_TIMEOUT` reads and 5 s of retry backoff, since a pass may include a full rediscovery) |
+| `GET /api/v1/healthz` | Liveness — process up; `status: degraded` when the poller is stopped or its main loop has not finished a pass for longer than a healthy pass can take (15 s plus two rediscoveries, each `RESONANCE_DISCOVERY_TIMEOUT` plus three `RESONANCE_DEVICE_HTTP_TIMEOUT` reads and 5 s of retry backoff, since a pass may wait for a running Rescan and then do its own). Players that still answer do not hide a stuck loop |
 | `GET /api/v1/readyz` | Readiness — 503 under the same conditions. Its `details` hold `device_count`, `last_poll_at`, `last_error_kind` and `last_control_failure_kind` (class or kind only; the message goes to logs, since this endpoint needs no token), `discovery_age_seconds`, `stale_count`, `slow_poll_count`, `sse_dropped_events`, and `sse_subscribers` |
 | `GET /api/v1/version` | Release version |
 | `GET /api/v1/fleet/health` | In-memory poller drop history (this process; 24h window; resets on restart). Also included on SSE `fleet` events |
@@ -84,7 +84,7 @@ Under `make run`, Vite proxies `/api` → the API. CORS defaults allow both `htt
 | Player still “online” after power-off | Hung TCP on a Status long-poll | Connect failures fail in `RESONANCE_DEVICE_HTTP_TIMEOUT` (~3s). A stuck read can wait until `RESONANCE_STATUS_LONG_POLL_SECONDS` + slack |
 | Bluetooth section missing | Model/probe reports unsupported | Normal for many CI zones and players without BT |
 | Empty cover | The cover host doesn't answer over HTTPS, resolves to a private address (`blocked_artwork_host`), the image isn't JPEG, PNG, WebP or HEIC, it is larger than 10 MB, or the page asked for a cover that no player reports | Covers from other hosts are always fetched over HTTPS, so a host that only serves HTTP shows no cover. Player paths must look like a cover. Roon covers are files on the player |
-| SSE reconnecting / stale UI | Proxy buffering, backend restart, or SSE backpressure | Check backend logs for `sse_drop_subscriber`; UI uses exponential reconnect, then after 8 failures shows **Offline**, keeps REST polling every 5s, and retries SSE every 60s until live again (empty fleet uses `RESONANCE_EMPTY_FLEET_REDISCOVERY_SECONDS` cache — not a full discovery each poll) |
+| SSE reconnecting / stale UI | Proxy buffering, backend restart, or a browser too slow to keep up | `sse_resync_subscriber` in the backend logs means a browser fell behind and was sent a full snapshot in place of its backlog, so it needs no action. UI uses exponential reconnect, then after 8 failures shows **Offline**, keeps REST polling every 5s, and retries SSE every 60s until live again (empty fleet uses `RESONANCE_EMPTY_FLEET_REDISCOVERY_SECONDS` cache — not a full discovery each poll) |
 | `make run` says `Port … is already in use` | Something already listens on the API/UI port (often an earlier `make run`) | Stop that process (`lsof -nP -iTCP:8000 -sTCP:LISTEN`), or set a different `RESONANCE_PORT` |
 | `bad interpreter` from a `backend/.venv/bin/` tool after moving the checkout | `backend/.venv` records its original path | `make distclean install` |
 | Logs show `insecure_bind` | `RESONANCE_HOST` is not loopback and `RESONANCE_API_TOKEN` is empty | Set `RESONANCE_API_TOKEN`; the browser asks for it once. See [CONFIGURATION.md](CONFIGURATION.md) **Network exposure** |
@@ -102,7 +102,8 @@ Variable names and defaults: [CONFIGURATION.md](CONFIGURATION.md).
 ## Multi-room sync notes
 
 - Ungrouping always targets the **primary** with `RemoveSlave` (or legacy `/Sync?remove=`, only for a follower on `:11000`).
-- If the primary is offline, the API tries the slave, then **reparent-ungroup**: briefly `AddSlave` onto another **free/standalone** online player (never a member of another group), then `RemoveSlave` there, and verifies standalone via `/SyncStatus`. It tries at most three donors and gives up after 30 seconds (`reparent_ungroup_gave_up`).
+- If the primary is offline, the API tries the slave, then **reparent-ungroup**: briefly `AddSlave` onto another **free/standalone** online player (never a member of another group), then `RemoveSlave` there, and verifies standalone via `/SyncStatus`. It tries at most three donors and gives up after 30 seconds (`reparent_ungroup_gave_up`). Break all checks once per group whether the primary can be reached, so its followers do not each wait for it.
+- The browser waits up to two minutes for a group change or a Rescan, and 15 seconds for everything else.
 - A failed group change logs `control_failed` with `failure_kind` (for example `bluos_error` or `timeout`), the same as other controls.
 - After a successful leave, freed players are **stopped** so leftover AirPlay/capture sessions clear (primary only when it has no remaining followers).
 - The lead often reports no slaves before the follower drops `master`. The snapshot and fleet row treat that leftover claim as standalone so the row does not stay SYNCED after the group is gone.

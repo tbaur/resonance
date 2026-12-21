@@ -31,7 +31,7 @@ BluOS control calls go only to discovered private IPs (see `RESONANCE_ALLOW_NON_
 | `RESONANCE_HOST` | `127.0.0.1` | Bind address |
 | `RESONANCE_PORT` | `8000` | Bind port |
 | `RESONANCE_LOG_LEVEL` | `INFO` | Log level |
-| `RESONANCE_CORS_ORIGINS` | `http://127.0.0.1:8765,http://localhost:8765` | Allowed CORS origins (comma-separated) |
+| `RESONANCE_CORS_ORIGINS` | `http://127.0.0.1:8765,http://localhost:8765` | Allowed CORS origins (comma-separated). A page on one of them can call the API with `Authorization: Bearer <token>`; the session cookie works only on the server's own origin |
 | `RESONANCE_API_TOKEN` | *(empty)* | When set, require `Authorization: Bearer …`, `X-API-Token`, or the `resonance_session` cookie for everything under `/api/`, including `/api/docs` and `/api/openapi.json` (health, readiness, and version are exempt). The SSE stream authenticates the same way; a `?token=` query is not accepted. The token does not lock players on the LAN; they have no auth. It locks a Resonance server that is reachable from a network that cannot reach the players. `POST /api/v1/session` with the bearer token sets the cookie (an HMAC of the token, not the token). The UI asks for the token in the browser; it is never built into the page |
 | `RESONANCE_ALLOWED_HOSTS` | *(empty)* | Comma-separated host names the API answers to when no token is set, such as the name a reverse proxy passes on. Addresses, `localhost`, and `*.local` names are always allowed. See **Network exposure** |
 | `RESONANCE_TRUSTED_PROXIES` | *(empty)* | Comma-separated peer IPs allowed to supply `X-Forwarded-For` (the API rate-limit key uses the right-most address that is not one of these proxies) and `X-Forwarded-Proto` (an `https` value marks the session cookie `Secure`) |
@@ -107,7 +107,7 @@ Device HTTP reads retry with jittered backoff after a timeout or a connection er
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `RESONANCE_SSE_KEEPALIVE_SECONDS` | `15` | Keepalive interval on `GET /api/v1/events`. The response names it in `X-Resonance-Keepalive`, and the UI drops and reopens a stream that sends nothing for two and a half intervals |
-| `RESONANCE_SSE_QUEUE_SIZE` | `32` | Per-subscriber SSE queue size (drop-oldest under backpressure) |
+| `RESONANCE_SSE_QUEUE_SIZE` | `32` | Per-subscriber SSE queue size. When a slow browser fills it, the server replaces the backlog with one full snapshot |
 
 Every event carries `sent_at`, the server's clock, and `GET /api/v1/devices` carries `server_time`. The UI places `secs_at` readings on that clock, so a browser with a wrong clock still shows the right playhead.
 

@@ -238,3 +238,47 @@ async def test_session_cookie_is_secure_behind_a_trusted_tls_proxy(
 
 def _raw(headers: dict[str, str]) -> list[tuple[bytes, bytes]]:
     return [(key.lower().encode(), value.encode()) for key, value in headers.items()]
+
+
+def _preflight(origin: str) -> dict[str, str]:
+    return {
+        "Origin": origin,
+        "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "authorization,x-resonance-request",
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("token", ["", "test-token"])
+async def test_preflight_from_a_configured_origin_needs_no_token(
+    monkeypatch: pytest.MonkeyPatch, token: str
+) -> None:
+    """A browser never puts credentials on a preflight, so a 401 there blocks every call."""
+    async with _http(_settings(api_token=token), monkeypatch) as http:
+        allowed = await http.options(
+            "/api/v1/fleet/pause", headers=_preflight("http://127.0.0.1:8765")
+        )
+        assert allowed.status_code == 200
+        assert allowed.headers["access-control-allow-origin"] == "http://127.0.0.1:8765"
+        assert "authorization" in allowed.headers["access-control-allow-headers"]
+        foreign = await http.options(
+            "/api/v1/fleet/pause", headers=_preflight("https://evil.example.com")
+        )
+        assert foreign.status_code == 400
+        assert "access-control-allow-origin" not in foreign.headers
+
+
+@pytest.mark.asyncio
+async def test_a_refusal_is_readable_from_a_configured_origin_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without the CORS header a page sees a network error, not the 401 and its message."""
+    async with _http(_settings(api_token="test-token"), monkeypatch) as http:
+        ours = await http.get("/api/v1/devices", headers={"Origin": "http://127.0.0.1:8765"})
+        assert ours.status_code == 401
+        assert ours.headers["access-control-allow-origin"] == "http://127.0.0.1:8765"
+        foreign = await http.get("/api/v1/devices", headers={"Origin": "https://evil.example.com"})
+        assert foreign.status_code == 401
+        assert "access-control-allow-origin" not in foreign.headers
+        # An OPTIONS that is not a preflight still needs the token.
+        assert (await http.options("/api/v1/devices")).status_code == 401

@@ -196,6 +196,7 @@ async def test_sync_break_orphans_via_reparent(
     discovery._grace_until["gone"] = time.time() + 60
     poller = StatusPoller(settings, discovery, client, events)
     poller.refresh_one = AsyncMock(return_value=None)  # type: ignore[method-assign]
+    client.is_reachable = AsyncMock(return_value=False)  # type: ignore[method-assign]
     client.remove_sync_slave = AsyncMock(return_value=True)  # type: ignore[method-assign]
     client.stop = AsyncMock(return_value=True)  # type: ignore[method-assign]
     app.state.app_state = AppState(
@@ -277,6 +278,7 @@ async def test_sync_break_donors_exclude_other_group_members(
     discovery._grace_until["gone"] = time.time() + 60
     poller = StatusPoller(settings, discovery, client, events)
     poller.refresh_one = AsyncMock(return_value=None)  # type: ignore[method-assign]
+    client.is_reachable = AsyncMock(return_value=False)  # type: ignore[method-assign]
     client.remove_sync_slave = AsyncMock(return_value=True)  # type: ignore[method-assign]
     client.stop = AsyncMock(return_value=True)  # type: ignore[method-assign]
     # The other group's lead is read after its follower leaves. Answer it here,
@@ -365,5 +367,105 @@ async def test_remove_sync_slave_tries_second_donor_after_first_fails(
         assert any("/AddSlave" in u and "192.168.1.30" in u for u in urls)
         assert any("/AddSlave" in u and "192.168.1.33" in u for u in urls)
         assert any("/RemoveSlave" in u and "192.168.1.33" in u for u in urls)
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.asyncio
+@respx.mock
+@pytest.mark.parametrize("lead_in_fleet", [False, True])
+async def test_sync_break_tries_a_dead_lead_once_for_all_followers(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, lead_in_fleet: bool
+) -> None:
+    """Each call to a dead lead waits out the connect timeout, so followers must not repeat it."""
+    settings = settings.model_copy(update={"api_rate_limit_seconds": 0.0})
+    followers = {f"zone-{n}": f"192.168.1.{n}" for n in (21, 22, 23)}
+    freed: set[str] = set()
+    err = b"<error>no slave available as new master</error>"
+    lead = respx.route(host="192.168.1.32").mock(side_effect=httpx.ConnectTimeout("off"))
+
+    def donor(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/RemoveSlave":
+            freed.add(request.url.params["slave"])
+        return httpx.Response(200, content=b"<SyncStatus/>")
+
+    def follower(request: httpx.Request) -> httpx.Response:
+        if request.url.path != "/SyncStatus":
+            return httpx.Response(200, content=err)
+        master = "" if request.url.host in freed else "<master>192.168.1.32</master>"
+        return httpx.Response(200, content=f"<SyncStatus name='Z'>{master}</SyncStatus>".encode())
+
+    respx.route(host="192.168.1.30").mock(side_effect=donor)
+    respx.route(url__regex=r"^http://192\.168\.1\.2[123]:").mock(side_effect=follower)
+
+    app = create_app()
+    client = BluOSClient(settings)
+    client._ungroup_verify_delay = 0
+    client.stop = AsyncMock(return_value=True)  # type: ignore[method-assign]
+    discovery = DiscoveryService(settings, client)
+    devices = [
+        PlayerStatus(
+            id=device_id,
+            ip=ip,
+            name=device_id,
+            status="online",
+            master="192.168.1.32:11000",
+            sync_role=SyncRole.SYNCED,
+        )
+        for device_id, ip in followers.items()
+    ]
+    devices.append(PlayerStatus(id="donor", ip="192.168.1.30", name="Donor", status="online"))
+    if lead_in_fleet:
+        # Switched off a moment ago: the poller has marked it, discovery has not dropped it.
+        devices.append(
+            PlayerStatus(
+                id="lead",
+                ip="192.168.1.32",
+                name="Lead",
+                status="offline",
+                slaves=[f"{ip}:11000" for ip in followers.values()],
+                sync_role=SyncRole.PRIMARY,
+            )
+        )
+    _seed_devices(discovery, devices)
+    events = EventBus()
+    poller = StatusPoller(settings, discovery, client, events)
+    poller.refresh_one = AsyncMock(return_value=None)  # type: ignore[method-assign]
+    app.state.app_state = AppState(
+        settings=settings, client=client, discovery=discovery, events=events, poller=poller
+    )
+    try:
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url=API_BASE, headers=API_HEADERS) as http:
+            response = await http.post("/api/v1/sync/break")
+        assert response.status_code == 200
+        assert (response.json()["succeeded"], response.json()["failed"]) == (3, 0)
+        assert lead.call_count == 1
+        assert {call.args[0] for call in client.stop.await_args_list} == {
+            f"{ip}:11000" for ip in followers.values()
+        }
+        refreshed = {call.args[0] for call in poller.refresh_one.await_args_list}
+        assert refreshed == set(followers)
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_only_a_failed_connection_makes_a_player_unreachable(settings: Settings) -> None:
+    """A player that is slow, or answers with an error, can still take a command."""
+    route = respx.get("http://192.168.1.32:11000/SyncStatus")
+    client = BluOSClient(settings)
+    try:
+        for failure, reachable in (
+            (httpx.ConnectTimeout("off"), False),
+            (httpx.ConnectError("off"), False),
+            (httpx.ReadTimeout("busy"), True),
+        ):
+            route.mock(side_effect=failure)
+            assert await client.is_reachable("192.168.1.32:11000") is reachable
+        route.mock(return_value=httpx.Response(500))
+        assert await client.is_reachable("192.168.1.32:11000") is True
+        assert await client.is_reachable("not an address") is False
     finally:
         await client.aclose()

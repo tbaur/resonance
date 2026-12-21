@@ -211,7 +211,14 @@ async def sync_break(state: StateDep) -> FleetActionResponse:
             )
             link_results.extend(failed_links(group.slave_ids))
             continue
-        if not is_orphan_primary_id(group.primary_id):
+        orphan = is_orphan_primary_id(group.primary_id)
+        lead = by_id.get(group.primary_id)
+        # A lead that is off costs a connect timeout per call. Find out once,
+        # not once per follower.
+        lead_reachable = (
+            lead is not None and lead.status == "online" and not lead.stale
+        ) or await state.client.is_reachable(master_ip)
+        if lead_reachable and not orphan:
             affected.add(group.primary_id)
         # Do not use siblings in the same break as reparent donors.
         donors = sync_donor_endpoints(state, master_ip, *slave_endpoints.values())
@@ -221,18 +228,20 @@ async def sync_break(state: StateDep) -> FleetActionResponse:
             _master_ip: str = master_ip,
             _donors: list[str] = donors,
             _endpoints: dict[str, str] = slave_endpoints,
+            _try_master: bool = lead_reachable,
         ) -> bool:
             ok = await state.client.remove_sync_slave(
                 _master_ip,
                 _endpoints[slave_id],
                 donor_endpoints=_donors,
+                try_master=_try_master,
             )
             if not ok:
                 record_control_failure(state, "sync_break", slave_id, _endpoints[slave_id])
             return ok
 
-        # Orphans: serialize reparent so two slaves do not race onto one donor.
-        if is_orphan_primary_id(group.primary_id):
+        # No lead: serialize reparent so two slaves do not race onto one donor.
+        if orphan or not lead_reachable:
             results = [await remove_slave(slave_id) for slave_id in group.slave_ids]
         else:
             results = await asyncio.gather(
@@ -254,7 +263,7 @@ async def sync_break(state: StateDep) -> FleetActionResponse:
             slave_stops.append((slave_id, slave_endpoints[slave_id]))
             affected.add(slave_id)
         # Only stop the primary when it no longer has followers (mirror sync/remove).
-        if removed_any and not is_orphan_primary_id(group.primary_id):
+        if removed_any and lead_reachable and not orphan:
             primary = await state.client.get_player_status(
                 master_ip,
                 device_id=group.primary_id,

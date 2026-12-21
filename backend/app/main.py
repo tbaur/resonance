@@ -302,6 +302,11 @@ def create_app() -> FastAPI:
         openapi_url="/api/openapi.json" if settings.openapi_enabled() else None,
     )
 
+    app.add_middleware(RequestContextMiddleware)
+    # Added last, so it runs first. A browser sends a preflight without
+    # credentials, so the token guard would refuse it and block every call from a
+    # configured origin. It also puts the CORS header on refusals, so that page
+    # can read them. A preflight is answered here and never reaches a route.
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origin_list(),
@@ -309,7 +314,6 @@ def create_app() -> FastAPI:
         allow_methods=["GET", "POST", "OPTIONS"],
         allow_headers=["*"],
     )
-    app.add_middleware(RequestContextMiddleware)
 
     @app.exception_handler(AppError)
     async def app_error_handler(_request: Request, exc: AppError) -> JSONResponse:
