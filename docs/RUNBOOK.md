@@ -94,7 +94,7 @@ Under `make run`, Vite proxies `/api` → the API. CORS defaults allow both `htt
 | `403 origin_not_allowed` | A page on another origin sent a write, or a reverse proxy changes the `Host` header so the page no longer looks same-origin | Add that origin to `RESONANCE_CORS_ORIGINS` if it is yours, or have the proxy pass `Host` through |
 | `400 host_not_allowed`, or the page says **Resonance refused this page** | No token is set and the request used a host name this server does not know, such as a reverse proxy's or a plain LAN name | Open it by IP address or `localhost`, add the name to `RESONANCE_ALLOWED_HOSTS`, or set `RESONANCE_API_TOKEN` |
 | `npm run build` or `make serve` stops with `VITE_API_TOKEN is set` | A `frontend/.env` from older instructions builds the token into the page | Delete the `VITE_API_TOKEN` line; the browser asks for the token instead |
-| Footer shows `(server v…)` | The page is older or newer than the server | Reload the page; after an upgrade with `make serve`, the build runs again |
+| Footer shows `(server v…)` | The page is older or newer than the server. A tab that was open during an upgrade keeps the old page | Reload the page. A new visit loads the build that the server has, and `make serve` builds again each time it starts |
 | Vite `ECONNREFUSED` / proxy errors to `:8000` | UI started before API was healthy | Use `make run` (waits for healthz); or start API first and confirm healthz before `npm run dev` |
 
 Variable names and defaults: [CONFIGURATION.md](CONFIGURATION.md).
