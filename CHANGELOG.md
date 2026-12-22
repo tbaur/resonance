@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.0.5](https://github.com/tbaur/resonance/compare/v5.0.4...v5.0.5) (2026-12-22)
+
+
+### Bug Fixes
+
+* update FastAPI to 0.168.3 and Starlette to 1.11.1 ([#137](https://github.com/tbaur/resonance/issues/137)) ([7971a34](https://github.com/tbaur/resonance/commit/7971a3433b1c8feeb435816e139968ee491443c4))
+
 ## [5.0.4](https://github.com/tbaur/resonance/compare/v5.0.3...v5.0.4) (2026-12-21)
 
 

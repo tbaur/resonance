@@ -8,4 +8,4 @@
 PRODUCT_NAME = "Resonance"
 PACKAGE_NAME = "resonance"
 
-__version__ = "5.0.4"  # x-release-please-version
+__version__ = "5.0.5"  # x-release-please-version
