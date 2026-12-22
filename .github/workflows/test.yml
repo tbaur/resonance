@@ -5,16 +5,17 @@ on:
     branches: [ main ]
   pull_request:
     branches: [ main ]
-  merge_group:
-    branches: [ main ]
+  # A package can get an advisory without a change here, so the audits also run weekly.
+  schedule:
+    - cron: "41 6 * * 1"
 
 permissions:
   contents: read
 
 # Every commit on main keeps its own result, so the README badge reflects it.
 concurrency:
-  group: test-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name != 'push' }}
+  group: test-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   backend:
@@ -36,6 +37,7 @@ jobs:
           cache-dependency-path: |
             backend/pyproject.toml
             backend/constraints.txt
+            backend/constraints-dev.txt
       # Same targets as local `make check`; the venv uses the matrix python3.
       - name: Install
         run: make backend/.venv/.installed
@@ -44,7 +46,7 @@ jobs:
       - name: Test
         run: make test-backend
       - name: pip-audit
-        run: backend/.venv/bin/pip-audit --progress-spinner off
+        run: make audit-backend
 
   frontend:
     name: Frontend
@@ -64,9 +66,9 @@ jobs:
       - name: Audit
         working-directory: frontend
         run: npm audit --omit=dev --audit-level=moderate
-      # Production dependencies are few, so the gate above misses most of the
-      # tree. High and critical findings fail here, including devDependencies.
-      # Moderate advisories in development tools are left to Dependabot.
+      # The gate above covers only runtime dependencies. Development tools run
+      # on every developer machine and in CI, so high and critical advisories
+      # in them fail the build too.
       - name: Audit full tree
         working-directory: frontend
         run: npm audit --audit-level=high

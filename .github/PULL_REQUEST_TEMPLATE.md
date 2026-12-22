@@ -1,32 +1,23 @@
-## Description
+## What changed and why
 
-Brief description of the changes.
+Write a few sentences for someone who runs Resonance.
 
-## Type of Change
+## Type of change
 
-- [ ] Bug fix (non-breaking change that fixes an issue)
-- [ ] New feature (non-breaking change that adds functionality)
-- [ ] Breaking change (fix or feature that would cause existing functionality to change)
-- [ ] Documentation update
-- [ ] Test improvements
-- [ ] Dependency / CI maintenance
+- [ ] Bug fix
+- [ ] New feature
+- [ ] Breaking change (an existing setting, API call, or setup stops working)
+- [ ] Documentation
+- [ ] Tests, CI, or dependencies
 
-## Testing
+## Checks
 
-- [ ] `make check` passes (lint, type checks, both test suites with their coverage gates, and the UI build)
-- [ ] Tests added/updated when behavior changes
+- [ ] `make check` passes
+- [ ] New behavior has tests, and a bug fix has a test that failed before the fix
+- [ ] The docs are up to date ([what to update](https://github.com/tbaur/resonance/blob/main/CONTRIBUTING.md#keeping-docs-in-sync))
+- [ ] The title is a Conventional Commit (`feat:`, `fix:`, `docs:`, …), because it becomes the release note
+- [ ] The code and this description have no real room names, addresses, or ids
 
-## Checklist
+## Tested with real players
 
-- [ ] Code follows existing style
-- [ ] Self-reviewed the code
-- [ ] Documentation updated if needed ([README](../README.md) / [CONFIGURATION](../docs/CONFIGURATION.md) / [RUNBOOK](../docs/RUNBOOK.md) / [SECURITY](../SECURITY.md) as applicable — see [CONTRIBUTING](../CONTRIBUTING.md))
-- [ ] PR title uses Conventional Commits (`feat:`, `fix:`, `chore:`, …) — see [RELEASING.md](../RELEASING.md)
-
-## Related Issues
-
-Closes #
-
-## Additional Notes
-
-Any additional information for reviewers.
+List the models and what you tried. If you didn't test on players, say so.

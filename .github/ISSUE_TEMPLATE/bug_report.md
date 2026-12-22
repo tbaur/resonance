@@ -1,49 +1,37 @@
 ---
-name: Bug Report
-about: Report a bug to help us improve
-title: '[Bug] '
+name: Bug report
+about: Something does not work as described
+title: ''
 labels: bug
 assignees: ''
 ---
 
-## Description
+## What happened
 
-A clear description of what the bug is.
+What you did, what you expected, and what happened instead. If the page showed a message, copy it word for word.
 
-## Environment
+## Setup
 
-- **Resonance version**: (from the page footer, which also shows `(server v…)` when the server runs a different version, or from `GET /api/v1/version`)
-- **OS**:
-- **Python version**:
-- **Node.js version**:
-- **Browser** (if UI):
-- **Player model** (if device-specific):
+- **Resonance version** (from the page footer, which also shows `(server v…)` when the server runs a different version, or from `GET /api/v1/version`):
+- **Computer and OS that run Resonance**:
+- **Python and Node versions**:
+- **Browser**:
+- **Player models and BluOS version**:
 
-## Steps to Reproduce
+## Steps
 
 1.
 2.
 3.
 
-## Expected Behavior
-
-What you expected to happen.
-
-## Actual Behavior
-
-What actually happened.
-
 ## Logs
 
+**Replace player names, room names, and addresses first.** Logs can contain all three.
+
 <details>
-<summary>Click to expand logs</summary>
+<summary>Log lines</summary>
 
 ```
-Paste relevant logs here (redact any sensitive info)
 ```
 
 </details>
-
-## Additional Context
-
-Any other context about the problem.

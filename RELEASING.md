@@ -18,7 +18,7 @@ Resonance runs on your own LAN and is not published to PyPI or npm. A release is
    | `feat!:` / `fix!:` or a `BREAKING CHANGE:` footer | `feat!: require Node 22` | major |
    | `chore:`, `docs:`, `refactor:`, `test:`, `ci:`, `style:` | `docs: fix typo` | no release |
 
-3. The **Tests**, **Dependency review**, and **CodeQL** workflows run on the PR. The PR is squash-merged to `main`.
+3. The **Tests**, **Pull request title**, **Dependency review**, and **CodeQL** workflows run on the PR. The title check fails when the title has none of these prefixes. It does not block the merge, so fix the title before you merge. The PR is squash-merged to `main`.
 4. **release-please** opens or updates a **Release PR** titled `chore(main): release X.Y.Z`. It bumps versions in `.release-please-manifest.json`, `backend`/`frontend` package metadata, and appends to `CHANGELOG.md`. Multiple code PRs merged before a release are batched into one Release PR.
 5. Merging the Release PR triggers `release.yml` again, which creates the `vX.Y.Z` git tag and publishes a GitHub Release.
 
@@ -39,11 +39,13 @@ The Release PR is authored by `github-actions[bot]`, because `release.yml` passe
 **Approve the held runs before merging.** Either open the Release PR's Checks tab and click "Approve and run", or approve them from the CLI:
 
 ```bash
-gh api "repos/tbaur/resonance/actions/runs?status=action_required&per_page=30" --jq '.workflow_runs[].id' |
+sha=$(gh pr view <PR> --repo tbaur/resonance --json headRefOid --jq .headRefOid)
+gh api "repos/tbaur/resonance/actions/runs?head_sha=$sha" --jq '.workflow_runs[] | select(.conclusion=="action_required" or .status=="action_required") | .id' |
   while read -r id; do gh api -X POST "repos/tbaur/resonance/actions/runs/$id/approve"; done
 ```
 
 - GitHub documents `POST /actions/runs/{run_id}/approve` for fork PRs from first-time contributors, but it also approves these Release PR runs.
+- Each workflow is held separately, so there are several runs to approve, and one can appear a moment after the others.
 - The approval does not stick. It is needed on every release, and again whenever release-please updates an open Release PR.
 - **Merging without approving turns the runs red.** They finalise as `failure` with zero jobs and no logs. That means nobody approved them, not that anything broke.
 
@@ -55,7 +57,7 @@ GitHub added this approval step in its [bot-created pull requests change](https:
 
 - **Require a pull request before merging** (0 required approvals is fine for a solo maintainer).
 - **Enforce for administrators** so direct pushes to `main` are blocked.
-- **Squash-only merges** with the PR title as the commit subject and an empty body (release-please reads that title). Head branches are deleted after merge.
+- **Squash-only merges** with the PR title as the commit subject and an empty body (release-please reads that title). If one PR has several changes for the release notes, add a Conventional Commit line for each extra one to the squash commit body, with a blank line between them. Head branches are deleted after merge.
 - **Linear history**, and no force-pushes or deletion of `main`.
 - **Require the `Tests passed` and `Dependency review` checks** from GitHub Actions, without requiring the branch to be up to date. `Tests passed` fails unless every backend and frontend job succeeded, so the Python matrix can change without editing protection. On the Release PR, these checks stay pending until you approve them (see above), and the merge button stays blocked until they pass.
 
