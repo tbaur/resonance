@@ -9,12 +9,15 @@ updates:
     directory: "/frontend"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 5
     commit-message:
       # A runtime dependency ships to users, so its update is a fix and makes a
       # release. Development tools only change the build.
       prefix: "fix"
       prefix-development: "chore"
+    ignore:
+      # typescript-eslint 8 allows typescript >=4.8.4 <6.1.0. Stay on 6.0.
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
     groups:
       # @vitest/coverage-v8 pins an exact peer on the matching vitest version,
       # so bumping either one alone can never install (npm ERESOLVE). Group them
@@ -25,7 +28,7 @@ updates:
           - "vitest"
           - "@vitest/*"
       # Batch only low-risk patch/minor updates so they stay easy to review.
-      # Major bumps (e.g. vite, eslint, typescript) arrive as their own
+      # Major bumps (for example vite and eslint) arrive as their own
       # PRs and get evaluated and migrated deliberately.
       frontend:
         patterns:
@@ -49,16 +52,22 @@ updates:
     directory: "/backend"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 5
     commit-message:
       # A runtime dependency ships to users, so its update is a fix and makes a
       # release. Development tools only change the build.
       prefix: "fix"
       prefix-development: "chore"
     groups:
+      # Dependabot counts a package as a development tool only when no file without "dev"
+      # in its name lists it. So the tools are pinned in constraints-dev.txt, which gives
+      # them their own group and the chore prefix.
       backend:
-        patterns:
-          - "*"
+        dependency-type: "production"
+        update-types:
+          - "minor"
+          - "patch"
+      backend-dev-tools:
+        dependency-type: "development"
         update-types:
           - "minor"
           - "patch"

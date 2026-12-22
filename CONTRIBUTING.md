@@ -9,7 +9,7 @@ Please read and follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 ### Reporting bugs
 
 1. Check [Issues](https://github.com/tbaur/resonance/issues) for an existing report.
-2. Open a new issue with the **Bug Report** template. Include:
+2. Open a new issue with the **Bug report** template. Include:
    - Resonance version (footer or `backend/app/__init__.py`)
    - OS, Python, Node, and browser (if UI)
    - Steps to reproduce, expected vs actual
@@ -18,7 +18,7 @@ Please read and follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 ### Suggesting features
 
 1. Check existing issues first.
-2. Open a **Feature Request** with the problem, proposed solution, and use cases.
+2. Open a **Feature request** with the problem, what you would like, and what you tried instead.
 
 ### Pull requests
 
@@ -82,7 +82,7 @@ cd resonance
 make install
 ```
 
-That creates `backend/.venv`, installs the backend with dev extras at the exact versions in `backend/constraints.txt`, and runs `npm ci` in `frontend/`. It reinstalls a side only when its manifest (`backend/pyproject.toml` or `backend/constraints.txt`, `frontend/package-lock.json`) changes, and every target below runs it first, so you rarely need to call it yourself. Copy [.env.example](.env.example) to `.env` in the repo root when you need non-default settings. See [docs/CONFIGURATION.md](docs/CONFIGURATION.md) and [docs/RUNBOOK.md](docs/RUNBOOK.md).
+That creates `backend/.venv`, installs the backend with dev extras at the exact versions in `backend/constraints.txt` (what Resonance runs with) and `backend/constraints-dev.txt` (the development tools), and runs `npm ci` in `frontend/`. It reinstalls a side only when its manifest (`backend/pyproject.toml` or a `backend/constraints*.txt`, `frontend/package-lock.json`) changes, and every target below runs it first, so you rarely need to call it yourself. Copy [.env.example](.env.example) to `.env` in the repo root when you need non-default settings. See [docs/CONFIGURATION.md](docs/CONFIGURATION.md) and [docs/RUNBOOK.md](docs/RUNBOOK.md).
 
 ### Make targets
 
@@ -91,7 +91,8 @@ Run `make` with no target to list them.
 | Target | What it does |
 |--------|--------------|
 | `make install` | Backend venv and frontend packages |
-| `make lock` | Re-pin `backend/constraints.txt` to the newest versions that `backend/pyproject.toml` allows. Run it after you change a backend dependency |
+| `make lock` | Rebuild `backend/.venv` and re-pin both `backend/constraints*.txt` to the newest versions that `backend/pyproject.toml` allows and that are at least 3 days old. Run it after you change a backend dependency |
+| `make audit-backend` | `pip-audit` on the backend venv, as CI runs it |
 | `make run` | Development: API with reload, then the Vite UI at http://127.0.0.1:8765/ once the API is healthy |
 | `make build` | Production UI bundle in `frontend/dist` (the backend has no build step) |
 | `make serve` | `build`, then one process serves the UI and API at http://127.0.0.1:8780/ (`SERVE_PORT`), so it can stay up while you use `make run` |
@@ -119,7 +120,7 @@ cd backend
 .venv/bin/ruff format --check app tests                   # `ruff format app tests` rewrites
 .venv/bin/mypy app
 .venv/bin/pytest --cov=app && .venv/bin/coverage report  # gate: fail_under in pyproject.toml
-.venv/bin/pip-audit --progress-spinner off                # CI only
+.venv/bin/python -m pip_audit --progress-spinner off     # CI only; `make audit-backend`
 
 # Frontend
 cd frontend
@@ -134,7 +135,7 @@ npm run build
 
 Coverage thresholds are defined next to the code they guard, so they stay correct as they are raised: `fail_under` in [backend/pyproject.toml](backend/pyproject.toml) for the backend, and the `thresholds` block in [frontend/vite.config.ts](frontend/vite.config.ts) for the frontend (global lines/statements/functions/branches, plus per-file floors on `src/store/fleetStore.ts`, which holds the optimistic-update logic, and `src/api/client.ts`, whose every method is pinned by a route table in `tests/apiClient.test.ts`).
 
-[Tests](.github/workflows/test.yml) runs the per-side make targets and the audits on pull requests and on pushes to `main`, as `Backend (Python 3.11 | 3.13 | 3.14 | 3.15)` and `Frontend`. A final `Tests passed` job fails unless every test job succeeded, and branch protection requires that one check, so the Python matrix can change without editing protection settings. The workflow also declares a `merge_group` trigger, which fires only if a merge queue is enabled. [Dependency review](.github/workflows/dependency-review.yml) blocks a pull request that adds a dependency with a known moderate or higher vulnerability. [CodeQL](.github/workflows/codeql.yml) scans the Python, TypeScript, and workflow code on pull requests, on pushes to `main`, and weekly.
+[Tests](.github/workflows/test.yml) runs the per-side make targets and the audits on pull requests, on pushes to `main`, and weekly, because a package can get an advisory without a change here. Its jobs are `Backend (Python 3.11 | 3.13 | 3.14 | 3.15)` and `Frontend`. A final `Tests passed` job fails unless every test job succeeded, and branch protection requires that one check, so the Python matrix can change without editing protection settings. [Pull request title](.github/workflows/pr-title.yml) fails when the title is not a Conventional Commit. [Dependency review](.github/workflows/dependency-review.yml) blocks a pull request that adds a dependency with a known moderate or higher vulnerability. [CodeQL](.github/workflows/codeql.yml) scans the Python, TypeScript, and workflow code on pull requests, on pushes to `main`, and weekly.
 
 ## Project structure
 

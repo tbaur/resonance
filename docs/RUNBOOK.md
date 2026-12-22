@@ -16,7 +16,7 @@ Or two terminals (start UI only after healthz returns 200):
 # Terminal 1 — API (Python package lives in backend/)
 cd backend
 python3 -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev]" -c constraints.txt
+pip install -e ".[dev]" -c constraints.txt -c constraints-dev.txt
 uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 # or: resonance
 
