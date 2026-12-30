@@ -1,5 +1,14 @@
 # Changelog
 
+## [5.0.6](https://github.com/tbaur/resonance/compare/v5.0.5...v5.0.6) (2026-12-30)
+
+
+### Bug Fixes
+
+* bump the backend group in /backend with 2 updates ([#141](https://github.com/tbaur/resonance/issues/141)) ([925becd](https://github.com/tbaur/resonance/commit/925becd451676ff1b46bab0bd65fd37f95d5a254))
+* bump the backend group in /backend with 2 updates ([#146](https://github.com/tbaur/resonance/issues/146)) ([8b23fd2](https://github.com/tbaur/resonance/commit/8b23fd2e7075f406f13490f6b86e2686bb0bd8a2))
+* bump the frontend group in /frontend with 4 updates ([#145](https://github.com/tbaur/resonance/issues/145)) ([930ed6a](https://github.com/tbaur/resonance/commit/930ed6a934551fa06efaa4626580ba8a62c388c8))
+
 ## [5.0.5](https://github.com/tbaur/resonance/compare/v5.0.4...v5.0.5) (2026-12-22)
 
 
