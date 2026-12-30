@@ -59,7 +59,7 @@ GitHub added this approval step in its [bot-created pull requests change](https:
 - **Enforce for administrators** so direct pushes to `main` are blocked.
 - **Squash-only merges** with the PR title as the commit subject and an empty body (release-please reads that title). If one PR has several changes for the release notes, add a Conventional Commit line for each extra one to the squash commit body, with a blank line between them. Head branches are deleted after merge.
 - **Linear history**, and no force-pushes or deletion of `main`.
-- **Require the `Tests passed` and `Dependency review` checks** from GitHub Actions, without requiring the branch to be up to date. `Tests passed` fails unless every backend and frontend job succeeded, so the Python matrix can change without editing protection. On the Release PR, these checks stay pending until you approve them (see above), and the merge button stays blocked until they pass.
+- **Require the `Tests passed` and `Dependency review` checks** from GitHub Actions, on a branch that is up to date with `main`. When `main` has moved, run `gh pr update-branch <PR>` and wait for the checks again. `Tests passed` fails unless every backend and frontend job succeeded, so the Python matrix can change without editing protection. On the Release PR, these checks stay pending until you approve them (see above), and the merge button stays blocked until they pass.
 
 ### Actions permission (required once)
 
