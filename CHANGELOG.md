@@ -1,5 +1,24 @@
 # Changelog
 
+## [6.0.0](https://github.com/tbaur/resonance/compare/v5.0.6...v6.0.0) (2027-01-01)
+
+
+### ⚠ BREAKING CHANGES
+
+* RESONANCE_API_TOKEN needs at least 12 characters, and the server stops at startup when it is shorter. Behind a reverse proxy, set RESONANCE_TRUSTED_PROXIES even when the proxy is on the same machine.
+
+### Bug Fixes
+
+* hold the size limits when a reply is compressed ([53b45ed](https://github.com/tbaur/resonance/commit/53b45edc4ef2d1bc31120ad2b26159bff270647c))
+* keep real players working when a host poses as many ([53b45ed](https://github.com/tbaur/resonance/commit/53b45edc4ef2d1bc31120ad2b26159bff270647c))
+* keep the server responsive when a player sends a bad web page ([53b45ed](https://github.com/tbaur/resonance/commit/53b45edc4ef2d1bc31120ad2b26159bff270647c))
+* read diagnostics and the update message on BluOS 4.18 ([53b45ed](https://github.com/tbaur/resonance/commit/53b45edc4ef2d1bc31120ad2b26159bff270647c))
+* refuse an API request body over 64 KB ([53b45ed](https://github.com/tbaur/resonance/commit/53b45edc4ef2d1bc31120ad2b26159bff270647c))
+* refuse player addresses that point back at this machine ([53b45ed](https://github.com/tbaur/resonance/commit/53b45edc4ef2d1bc31120ad2b26159bff270647c))
+* require a longer API token and limit wrong guesses ([#152](https://github.com/tbaur/resonance/issues/152)) ([53b45ed](https://github.com/tbaur/resonance/commit/53b45edc4ef2d1bc31120ad2b26159bff270647c))
+* stop a cover address from sending commands to a player ([53b45ed](https://github.com/tbaur/resonance/commit/53b45edc4ef2d1bc31120ad2b26159bff270647c))
+* tighten the page's content security policy ([53b45ed](https://github.com/tbaur/resonance/commit/53b45edc4ef2d1bc31120ad2b26159bff270647c))
+
 ## [5.0.6](https://github.com/tbaur/resonance/compare/v5.0.5...v5.0.6) (2026-12-30)
 
 
