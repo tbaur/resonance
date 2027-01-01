@@ -156,8 +156,13 @@ class BluOSWebUIMixin(BluOSTransport):
                     )
                 if response is None or response.status_code >= 400:
                     return None
-                if response.too_large:
-                    logger.warning("payload_too_large ip=%s path=%s", sanitized, path)
+                if response.refused:
+                    logger.warning(
+                        "reply_refused ip=%s path=%s",
+                        sanitized,
+                        path,
+                        extra={"failure_kind": response.refused},
+                    )
                     return None
                 return response.text
             except httpx.TimeoutException as exc:
@@ -190,8 +195,8 @@ class BluOSWebUIMixin(BluOSTransport):
                 return self._ok(CallResult.failure("rejected", "redirect blocked"))
             if response.status_code >= 400:
                 return self._ok(CallResult.failure("http_status", str(response.status_code)))
-            if response.too_large:
-                return self._ok(CallResult.failure("rejected", "payload too large"))
+            if response.refused:
+                return self._ok(CallResult.failure("rejected", response.refused))
             return self._ok(
                 classify_control_body(
                     response.content,
