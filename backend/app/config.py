@@ -19,6 +19,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 DiscoveryMethod = Literal["mdns", "lsdp", "both"]
 
 _MAX_URL_LENGTH = 2000
+# Long enough that guessing it at the rate app.auth allows is hopeless.
+MIN_API_TOKEN_LENGTH = 12
 # 0.0.0.0 connects to this machine, like loopback does.
 _THIS_HOST = IPv4Network("0.0.0.0/8")
 
@@ -38,6 +40,8 @@ class Settings(BaseSettings):
         env_file=_ENV_FILES,
         env_file_encoding="utf-8",
         extra="ignore",
+        # A startup error prints its input otherwise, and that can be the API token.
+        hide_input_in_errors=True,
     )
 
     host: str = "127.0.0.1"
@@ -105,6 +109,17 @@ class Settings(BaseSettings):
             ip_address(value)
         except ValueError as exc:
             raise ValueError(f"invalid bind host: {value}") from exc
+        return value
+
+    @field_validator("api_token")
+    @classmethod
+    def validate_api_token(cls, value: str) -> str:
+        value = value.strip()
+        if value and len(value) < MIN_API_TOKEN_LENGTH:
+            raise ValueError(
+                f"RESONANCE_API_TOKEN must have at least {MIN_API_TOKEN_LENGTH} characters. "
+                "`openssl rand -hex 32` makes a good one"
+            )
         return value
 
     @field_validator("valence_url")

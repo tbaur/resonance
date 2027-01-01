@@ -89,3 +89,13 @@ def test_which_addresses_may_be_a_player(ip: str, default: bool, non_private: bo
     """0.0.0.0 counts as private in Python, and connecting to it reaches this machine."""
     assert Settings().is_allowed_device_ip(ip) is default
     assert Settings(allow_non_private_ips=True).is_allowed_device_ip(ip) is non_private
+
+
+def test_a_short_api_token_stops_the_start_without_being_printed() -> None:
+    with pytest.raises(ValidationError) as caught:
+        Settings(api_token=" hunter2 ")
+    assert "at least 12 characters" in str(caught.value)
+    assert "hunter2" not in str(caught.value)
+    assert Settings(api_token=" secret-token ").api_token == "secret-token"
+    # No token at all is still allowed.
+    assert Settings(api_token="  ").api_token == ""
