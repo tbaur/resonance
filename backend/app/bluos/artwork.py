@@ -17,7 +17,7 @@ redirect.
 
 from __future__ import annotations
 
-from urllib.parse import urljoin, urlparse, urlunparse
+from urllib.parse import unquote, urljoin, urlparse, urlunparse
 
 from app.validators import sanitize_ip
 
@@ -27,11 +27,31 @@ MAX_ARTWORK_BYTES = 10 * 1024 * 1024
 _ART_SUFFIXES = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif")
 _ART_HINTS = ("/artwork", "/images/", "/image/", "/var/data/")
 _PLAIN_HTTP_PORT = 80
+_MAX_DECODES = 4
 _HEIF_BRANDS = frozenset({b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevx", b"mif1", b"msf1"})
+
+
+def _may_leave_its_folder(path: str) -> bool:
+    """True when a ``.`` or ``..`` segment could move the request to another path.
+
+    The HTTP client resolves plain dot segments, and the player may decode an
+    encoded one, so ``/images/../Volume`` and ``/images/%2e%2e/Volume`` both end up
+    at ``/Volume``. A path that is still encoded after ``_MAX_DECODES`` rounds is
+    not a cover address that any service sends, so it counts as unsafe too.
+    """
+    decoded = path
+    for _ in range(_MAX_DECODES):
+        once_more = unquote(decoded)
+        if once_more == decoded:
+            return any(part in {".", ".."} for part in decoded.replace("\\", "/").split("/"))
+        decoded = once_more
+    return True
 
 
 def is_artwork_path(path: str) -> bool:
     """Reject control verbs disguised as a cover URL. GET /Volume?level=0 is a command."""
+    if _may_leave_its_folder(path or ""):
+        return False
     lowered = (path or "").lower()
     if any(hint in lowered for hint in _ART_HINTS):
         return True

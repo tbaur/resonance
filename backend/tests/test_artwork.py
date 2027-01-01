@@ -19,6 +19,8 @@ _BASE = "http://192.168.1.20:11000/"
     ("location", "expected"),
     [
         ("/Artwork?id=1", "http://192.168.1.20:11000/Artwork?id=1"),
+        ("/images/a..b%20c.jpg", "http://192.168.1.20:11000/images/a..b%20c.jpg"),
+        ("/images/50%.jpg", "http://192.168.1.20:11000/images/50%.jpg"),
         ("http://192.168.1.20:11001/images/a.jpg", "http://192.168.1.20:11001/images/a.jpg"),
         ("https://m.media-amazon.com/images/I/a.jpg", "https://m.media-amazon.com/images/I/a.jpg"),
         ("https://images.example.com/any/path", "https://images.example.com/any/path"),
@@ -39,6 +41,17 @@ def test_artwork_target_allows_and_upgrades(location: str, expected: str) -> Non
     [
         "/Volume?level=0",
         "http://192.168.1.20:11000/Reboot",
+        # A dot segment turns a path that looks like a cover into a command.
+        "http://192.168.1.20:11000/images/../Volume?level=0",
+        "//192.168.1.20:11000/images/../Volume?level=0",
+        "http://192.168.1.20:11000/images/./../Volume?level=0",
+        "http://192.168.1.20:11000/Volume/images/..?level=0",
+        "/images/%2e%2e/Volume?level=0",
+        "/images/.%2E/Volume?level=0",
+        "/images/%252e%252e/Volume?level=0",
+        "/images/..%2fVolume?level=0",
+        "/images/..%5cVolume?level=0",
+        "/images/%" + "25" * 20_000 + "2e.jpg",
         "https://user:pass@images.example.com/a.jpg",
         "https://user@images.example.com/a.jpg",
         "ftp://images.example.com/a.jpg",

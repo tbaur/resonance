@@ -137,6 +137,31 @@ async def test_artwork_stays_on_the_player_host_unless_a_player_named_it(
         await client.aclose()
 
 
+@pytest.mark.asyncio
+@respx.mock
+async def test_a_cover_a_player_names_cannot_become_a_command(settings: Settings) -> None:
+    """A station picks the image in /Status, and a relative one gets the player's address."""
+    volume = respx.get(url__regex=r"http://192\.168\.1\.20:11000/Volume.*").mock(
+        return_value=httpx.Response(200, content=_JPEG)
+    )
+    respx.get("https://covers.example.com/a.jpg").mock(
+        return_value=httpx.Response(
+            302, headers={"Location": "http://192.168.1.20:11000/images/../Volume?level=100"}
+        )
+    )
+    client = BluOSClient(settings)
+    try:
+        status = client._parse_status(
+            b"<status><image>/images/../Volume?level=100</image></status>", "192.168.1.20"
+        )
+        for image in (status["image"], "https://covers.example.com/a.jpg"):
+            fetched = await client.fetch_artwork("192.168.1.20", image, named_by_player=True)
+            assert fetched is None
+        assert not volume.called
+    finally:
+        await client.aclose()
+
+
 @pytest.mark.parametrize("cover", [_AMAZON_ART, _APPLE_ART, "https://images.example.com/c"])
 @pytest.mark.asyncio
 @respx.mock
