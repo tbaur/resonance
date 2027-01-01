@@ -224,14 +224,21 @@ class BluOSTransport:
         *,
         data: dict[str, str] | None = None,
         timeout: float | httpx.Timeout | None = None,
+        limit: int | None = None,
     ) -> tuple[FetchedResponse, str | None]:
-        """One request. Returns the capped reply and its Location header, if any."""
+        """One request. Returns the capped reply and its Location header, if any.
+
+        ``limit`` lowers the size cap for a page that is known to be small.
+        """
+        cap = self.settings.max_xml_size
+        if limit is not None:
+            cap = min(cap, limit)
         request_timeout = httpx.USE_CLIENT_DEFAULT if timeout is None else timeout
         async with self._client.stream(method, url, data=data, timeout=request_timeout) as response:
             location = response.headers.get("Location")
             if response.status_code in _REDIRECT_STATUSES and location:
                 return FetchedResponse(response.status_code), location
-            body = await _read_limited(response, self.settings.max_xml_size)
+            body = await _read_limited(response, cap)
             if body is None:
                 return FetchedResponse(response.status_code, too_large=True), None
             return FetchedResponse(response.status_code, body), None
@@ -242,10 +249,13 @@ class BluOSTransport:
         url: str,
         *,
         timeout: float | httpx.Timeout | None = None,
+        limit: int | None = None,
     ) -> FetchedResponse | None:
         current = url
         for _ in range(_MAX_REDIRECTS + 1):
-            response, location = await self._fetch_capped("GET", current, timeout=timeout)
+            response, location = await self._fetch_capped(
+                "GET", current, timeout=timeout, limit=limit
+            )
             if location is None:
                 return response
             nxt = self._redirect_target_allowed(origin_ip, current, location)

@@ -15,8 +15,8 @@ import pytest
 import respx
 
 from app.bluos.client import BluOSClient
+from app.bluos.pages import parse_diagnostics
 from app.bluos.result import CallResult
-from app.bluos.webui import BluOSWebUIMixin
 from app.config import Settings
 from app.models import DeviceSettingsResponse
 from tests.fixtures.xml_samples import (
@@ -637,7 +637,7 @@ async def test_diagnostics_logs_when_uptime_markup_changes(
 
 def test_parse_ci_s2_diagnostics_html() -> None:
     html = (Path(__file__).parent / "fixtures" / "ci_diagnostics.html").read_text()
-    parsed = BluOSWebUIMixin._parse_diagnostics_html(html)
+    parsed = parse_diagnostics(html)
     assert parsed["uptime"] == "37h13m24s"
     assert parsed["web_ip"] == "192.168.1.35"
     assert parsed["web_mac"] == "02:00:00:00:00:12"
