@@ -29,6 +29,7 @@ The backend applies:
 
 - Discovered-device targeting with a short grace TTL
 - Private IPv4 gate on BluOS calls (unless explicitly overridden)
+- A limit on the number of players, in total and per address, so a host that poses as many players cannot crowd out the real ones
 - Same-host validation when following BluOS HTTP redirects. Cover fetches are the exception: the player may be reached over HTTP, but only on paths that look like a cover. Any other host must use HTTPS, and an `http://` link is fetched as HTTPS, so stream metadata can't point the server at a router or another device on the home network. That host must also resolve only to public addresses, and the request connects to the address that was checked, so a home device with a valid certificate or a second DNS answer cannot be reached either. Every redirect gets the same check. A host other than the player is fetched only when a player reported that cover. The body is capped at 10 MB, and only JPEG, PNG, WebP and HEIC are served, judged from the bytes.
 - Per-device and per-client rate limiting, with a bounded number of buckets per client
 - A minimum token length, and a wait for a client that sends 10 different wrong tokens within a minute

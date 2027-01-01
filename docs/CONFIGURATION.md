@@ -58,6 +58,7 @@ Binding beyond loopback with an empty `RESONANCE_API_TOKEN` logs an `insecure_bi
 | `RESONANCE_EMPTY_FLEET_REDISCOVERY_SECONDS` | `30` | How often the **poller** re-browses when the fleet is empty. `GET /devices` does not scan; use **Rescan** for an on-demand browse |
 | `RESONANCE_DISCOVERED_GRACE_TTL` | `60` | Control grace after a player drops from discovery |
 | `RESONANCE_ALLOW_NON_PRIVATE_IPS` | `false` | Escape hatch — allow non-private device IPs (unsafe). Also allows link-local players (`169.254.x.x`), for example one cabled straight to this machine with no DHCP. This machine's own addresses, multicast and broadcast are refused either way |
+| `RESONANCE_MAX_PLAYERS` | `64` | Most players in the fleet, `1` to `256`. Players already in it keep their place, and a new one past the limit is left out with `fleet_limit_reached` in the log. One address can add at most 16 |
 | `RESONANCE_BLUOS_PORT` | `11000` | Default BluOS HTTP port, `1024` to `65535`. CI secondary zones use their own port (e.g. `11010`) from the mDNS SRV record or the LSDP announce |
 | `RESONANCE_WEB_UI_PORT` | `80` | Device web UI port (diagnostics, upgrade, setting writes) |
 

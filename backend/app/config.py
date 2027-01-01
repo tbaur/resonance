@@ -62,6 +62,8 @@ class Settings(BaseSettings):
     discovery_cache_ttl: float = Field(default=300.0, ge=0.0, le=3600.0)
     empty_fleet_rediscovery_seconds: float = Field(default=30.0, ge=5.0, le=600.0)
     allow_non_private_ips: bool = False
+    # Each player holds a connection open, so the fleet needs an upper limit.
+    max_players: int = Field(default=64, ge=1, le=256)
 
     poll_interval: float = Field(default=3.0, ge=1.0, le=60.0)
     device_http_timeout: float = Field(default=3.0, ge=0.5, le=30.0)

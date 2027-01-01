@@ -147,8 +147,9 @@ class BluOSTransport:
         self._owns_client = client is None
         # Manual redirects so each Location host is re-validated (BluOS may
         # 301 /Settings from :11000 -> :11001 on the same device IP).
-        # Keepalive room for per-player Status long-polls plus control calls.
-        pool = max(48, settings.max_concurrent_device_calls + 24)
+        # Every player holds one long-poll. Leave room for all of them plus the
+        # other calls, or a big fleet makes its own reads wait for a connection.
+        pool = settings.max_players + settings.max_concurrent_device_calls
         self._client = client or httpx.AsyncClient(
             # See _is_compressed.
             headers={"Accept-Encoding": "identity"},

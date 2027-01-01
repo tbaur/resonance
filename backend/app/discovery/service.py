@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections import Counter
 from dataclasses import dataclass, field
 
 from app.bluos.client import BluOSClient
@@ -32,6 +33,9 @@ logger = logging.getLogger(__name__)
 # A player that the poller still reaches is kept through this many browses that
 # miss it. One lost LSDP reply or mDNS announce must not drop a working room.
 _MISSED_BROWSES_BEFORE_REMOVAL = 3
+# One chassis answers on one port per zone. No chassis has this many, so a host that
+# announces more is not a player, and it must not use up the fleet by itself.
+_MAX_PLAYERS_PER_ADDRESS = 16
 
 
 @dataclass
@@ -222,6 +226,7 @@ class DiscoveryService:
                         players.append(created)
 
                 players.extend(self._retained_players(players, live_by_endpoint))
+                players = self._within_limits(players, live_by_endpoint)
                 players = drop_stale_follower_claims(players)
                 new_ids = {player.id for player in players}
                 for missing in previous_ids - new_ids:
@@ -293,6 +298,32 @@ class DiscoveryService:
             else:
                 self._missed_browses.pop(device.id, None)
         return kept
+
+    def _within_limits(
+        self,
+        players: list[PlayerStatus],
+        live_by_endpoint: dict[str, PlayerStatus],
+    ) -> list[PlayerStatus]:
+        """``players`` without the ones that pass the fleet or the per-address limit.
+
+        Anything on the LAN can answer as any number of players. The ones already in
+        the fleet are counted first, so newcomers cannot push a working room out.
+        Newcomers take turns by address: the first player of every address, then the
+        second of each. A few hosts with many players each cannot fill an empty fleet.
+        """
+        per_address: Counter[str] = Counter()
+        turns: list[tuple[bool, int, str]] = []
+        for player in sorted(players, key=lambda p: p.endpoint not in live_by_endpoint):
+            turn = per_address[player.ip]
+            per_address[player.ip] += 1
+            if turn < _MAX_PLAYERS_PER_ADDRESS:
+                turns.append((player.endpoint not in live_by_endpoint, turn, player.endpoint))
+        kept = {endpoint for _new, _turn, endpoint in sorted(turns)[: self.settings.max_players]}
+        if len(kept) < len(players):
+            logger.warning(
+                "fleet_limit_reached kept=%s left_out=%s", len(kept), len(players) - len(kept)
+            )
+        return [player for player in players if player.endpoint in kept]
 
     def _may_be_a_player(self, ip: str) -> bool:
         """Whether an announced address is allowed. Says so in the log when it is not.
