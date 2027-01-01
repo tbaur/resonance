@@ -294,6 +294,16 @@ class DiscoveryService:
                 self._missed_browses.pop(device.id, None)
         return kept
 
+    def _may_be_a_player(self, ip: str) -> bool:
+        """Whether an announced address is allowed. Says so in the log when it is not.
+
+        A room that is missing for this reason is otherwise hard to explain.
+        """
+        if self.settings.is_allowed_device_ip(ip):
+            return True
+        logger.info("discovery_address_refused", extra={"device_ip": ip})
+        return False
+
     async def _discover_endpoints(self) -> tuple[list[DiscoveredEndpoint], str]:
         method = self.settings.discovery_method
         by_endpoint: dict[str, DiscoveredEndpoint] = {}
@@ -332,7 +342,7 @@ class DiscoveryService:
                 if not cleaned:
                     continue
                 ip, port = parse_endpoint(cleaned, default_port=self.settings.bluos_port)
-                if not ip or not self.settings.is_allowed_device_ip(ip):
+                if not ip or not self._may_be_a_player(ip):
                     continue
                 by_endpoint[cleaned] = DiscoveredEndpoint(ip=ip, port=port)
                 mdns_added = True
@@ -342,7 +352,7 @@ class DiscoveryService:
         if run_lsdp:
             lsdp_added = False
             for device in lsdp_devices:
-                if not self.settings.is_allowed_device_ip(device.ip):
+                if not self._may_be_a_player(device.ip):
                     continue
                 port = device.port if device.port is not None else self.settings.bluos_port
                 endpoint = format_endpoint(device.ip, port)

@@ -419,8 +419,9 @@ async def test_discovery_cache_grace_and_enrich_error(
 
 @pytest.mark.asyncio
 async def test_discover_endpoints_mdns_lsdp_merge(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
+    caplog.set_level("INFO")
     from app.bluos.client import BluOSClient
 
     settings = Settings(allow_non_private_ips=False, discovery_method="both")
@@ -436,10 +437,13 @@ async def test_discover_endpoints_mdns_lsdp_merge(
         lambda self: [
             LSDPDevice(node_id="n10", ip="192.168.1.10", class_id=1),
             LSDPDevice(node_id="n11", ip="192.168.1.11", class_id=1),
+            LSDPDevice(node_id="n12", ip="169.254.169.254", class_id=1),
         ],
     )
 
     endpoints, method = await service._discover_endpoints()
+    refused = [r for r in caplog.records if r.getMessage() == "discovery_address_refused"]
+    assert [getattr(r, "device_ip", "") for r in refused] == ["8.8.8.8", "169.254.169.254"]
     ips = {e.ip for e in endpoints}
     assert ips == {"192.168.1.10", "192.168.1.11"}
     assert "mdns" in method and "lsdp" in method

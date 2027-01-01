@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 from functools import lru_cache
-from ipaddress import IPv4Address, ip_address
+from ipaddress import IPv4Address, IPv4Network, ip_address
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
@@ -19,6 +19,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 DiscoveryMethod = Literal["mdns", "lsdp", "both"]
 
 _MAX_URL_LENGTH = 2000
+# 0.0.0.0 connects to this machine, like loopback does.
+_THIS_HOST = IPv4Network("0.0.0.0/8")
 
 # Repo root `.env` (docs) plus cwd `.env` when running from backend/
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -145,15 +147,23 @@ class Settings(BaseSettings):
         return self.host in {"127.0.0.1", "localhost", "::1"}
 
     def is_allowed_device_ip(self, ip: str) -> bool:
+        """Whether ``ip`` may be a player. Anything on the LAN can announce any address.
+
+        This machine, multicast, and reserved addresses (broadcast among them) are
+        never players. Link-local ones are refused by default, because cloud and
+        router services listen there. ``allow_non_private_ips`` accepts those too.
+        """
         try:
             addr = ip_address(ip)
         except ValueError:
             return False
         if not isinstance(addr, IPv4Address):
             return False
+        if addr.is_loopback or addr in _THIS_HOST or addr.is_multicast or addr.is_reserved:
+            return False
         if self.allow_non_private_ips:
-            return not (addr.is_loopback or addr.is_multicast or addr.is_unspecified)
-        return addr.is_private and not addr.is_loopback
+            return True
+        return addr.is_private and not addr.is_link_local
 
 
 @lru_cache
