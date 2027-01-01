@@ -156,7 +156,7 @@ async def test_api_token_accepts_x_api_token_and_forwarded_for(
         allow_non_private_ips=True,
         control_rate_limit_seconds=0,
         api_rate_limit_seconds=0.01,
-        api_token="sse-secret",
+        api_token="secret-token",
         trusted_proxies="127.0.0.1",
         cors_origins="http://127.0.0.1:8765",
     )
@@ -167,7 +167,7 @@ async def test_api_token_accepts_x_api_token_and_forwarded_for(
     async with AsyncClient(transport=transport, base_url=API_BASE, headers=API_HEADERS) as http:
         via_header = await http.get(
             "/api/v1/devices",
-            headers={"X-API-Token": "sse-secret", "X-Forwarded-For": "10.0.0.9"},
+            headers={"X-API-Token": "secret-token", "X-Forwarded-For": "10.0.0.9"},
         )
         assert via_header.status_code == 200
         denied_sse = await http.get("/api/v1/events")

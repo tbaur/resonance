@@ -8,8 +8,10 @@
 from __future__ import annotations
 
 import time
+from typing import Any
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 
 from app.bluos.client import BluOSClient
@@ -419,8 +421,9 @@ async def test_discovery_cache_grace_and_enrich_error(
 
 @pytest.mark.asyncio
 async def test_discover_endpoints_mdns_lsdp_merge(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
+    caplog.set_level("INFO")
     from app.bluos.client import BluOSClient
 
     settings = Settings(allow_non_private_ips=False, discovery_method="both")
@@ -436,10 +439,13 @@ async def test_discover_endpoints_mdns_lsdp_merge(
         lambda self: [
             LSDPDevice(node_id="n10", ip="192.168.1.10", class_id=1),
             LSDPDevice(node_id="n11", ip="192.168.1.11", class_id=1),
+            LSDPDevice(node_id="n12", ip="169.254.169.254", class_id=1),
         ],
     )
 
     endpoints, method = await service._discover_endpoints()
+    refused = [r for r in caplog.records if r.getMessage() == "discovery_address_refused"]
+    assert [getattr(r, "device_ip", "") for r in refused] == ["8.8.8.8", "169.254.169.254"]
     ips = {e.ip for e in endpoints}
     assert ips == {"192.168.1.10", "192.168.1.11"}
     assert "mdns" in method and "lsdp" in method
@@ -512,3 +518,83 @@ async def test_a_player_found_at_a_new_address_is_not_kept_at_the_old_one(
     snapshot = await service.refresh()
     assert [device.ip for device in snapshot.devices] == ["192.168.1.40"]
     await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_fake_players_cannot_crowd_out_the_fleet(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """One host may answer as many players, each of which would hold a connection open."""
+    settings = Settings(discovery_cache_ttl=0, max_players=20)
+    client = BluOSClient(settings)
+    service = DiscoveryService(settings, client)
+    live = PlayerStatus(id="player-live", ip="192.168.1.90", name="Zone One", status="online")
+    service._snapshot.devices = [live]
+    service._snapshot.endpoints_by_id = {live.id: live.endpoint}
+    service._snapshot.ids_by_endpoint = {live.endpoint: live.id}
+
+    flood = [DiscoveredEndpoint(ip="192.168.1.10", port=11000 + i) for i in range(50)]
+    others = [DiscoveredEndpoint(ip=f"192.168.1.{i}") for i in range(20, 40)]
+
+    async def announced(self: DiscoveryService):
+        # The live room comes last, as a flood from a lower address would put it.
+        return [*flood, *others, DiscoveredEndpoint(ip="192.168.1.90")], "mdns"
+
+    async def status(target: str, device_id: str | None = None, node_id: str = ""):
+        host, port = target.split(":")
+        return PlayerStatus(id=device_id or target, ip=host, port=int(port), status="online")
+
+    monkeypatch.setattr(DiscoveryService, "_discover_endpoints", announced)
+    client.get_player_status = AsyncMock(side_effect=status)  # type: ignore[method-assign]
+    try:
+        snapshot = await service.refresh()
+        again = await service.refresh()
+    finally:
+        await client.aclose()
+    addresses = [device.ip for device in snapshot.devices]
+    # The live room, then one turn for each of the 21 new addresses until 20 are in.
+    assert len(addresses) == 20
+    assert addresses.count("192.168.1.10") == 1
+    assert service.get_device("player-live") is not None
+    assert "fleet_limit_reached kept=20 left_out=51" in caplog.text
+    # The same rooms stay from one browse to the next.
+    assert [d.endpoint for d in again.devices] == [d.endpoint for d in snapshot.devices]
+
+
+def test_one_address_adds_a_limited_number_of_players_and_hosts_take_turns() -> None:
+    settings = Settings()
+    service = DiscoveryService(settings, BluOSClient(settings))
+
+    def players(ip: str, count: int) -> list[PlayerStatus]:
+        return [
+            PlayerStatus(id=f"{ip}-{i}", ip=ip, port=11000 + i, status="online")
+            for i in range(count)
+        ]
+
+    assert len(service._within_limits(players("192.168.1.10", 50), {})) == 16
+    # A restart: nothing is live yet, and the real room has the highest address.
+    fakes = [p for i in range(2, 6) for p in players(f"192.168.1.{i}", 50)]
+    real = players("192.168.1.90", 1)
+    kept = service._within_limits([*fakes, *real], {})
+    assert len(kept) == settings.max_players
+    assert real[0] in kept
+
+
+@pytest.mark.asyncio
+async def test_a_full_fleet_leaves_connections_for_other_calls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every player holds a long-poll. With no connection left, each other read times out."""
+    opened: dict[str, httpx.Limits] = {}
+    real = httpx.AsyncClient
+
+    def record(**kwargs: Any) -> httpx.AsyncClient:
+        opened["limits"] = kwargs["limits"]
+        return real(**kwargs)
+
+    monkeypatch.setattr("app.bluos.transport.httpx.AsyncClient", record)
+    settings = Settings(max_players=256, max_concurrent_device_calls=50)
+    await BluOSClient(settings).aclose()
+    most = opened["limits"].max_connections
+    assert most is not None
+    assert most >= settings.max_players + settings.max_concurrent_device_calls

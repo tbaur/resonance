@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import asyncio
+import gzip
 import socket
 from collections.abc import AsyncIterator, Awaitable, Callable
 
@@ -133,6 +134,31 @@ async def test_artwork_stays_on_the_player_host_unless_a_player_named_it(
         assert await client.fetch_artwork(_PLAYER, "", named_by_player=True) is None
         inline = "data:image/png;base64,AAAA"
         assert await client.fetch_artwork(_PLAYER, inline, named_by_player=True) is None
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_a_cover_a_player_names_cannot_become_a_command(settings: Settings) -> None:
+    """A station picks the image in /Status, and a relative one gets the player's address."""
+    volume = respx.get(url__regex=r"http://192\.168\.1\.20:11000/Volume.*").mock(
+        return_value=httpx.Response(200, content=_JPEG)
+    )
+    respx.get("https://covers.example.com/a.jpg").mock(
+        return_value=httpx.Response(
+            302, headers={"Location": "http://192.168.1.20:11000/images/../Volume?level=100"}
+        )
+    )
+    client = BluOSClient(settings)
+    try:
+        status = client._parse_status(
+            b"<status><image>/images/../Volume?level=100</image></status>", "192.168.1.20"
+        )
+        for image in (status["image"], "https://covers.example.com/a.jpg"):
+            fetched = await client.fetch_artwork("192.168.1.20", image, named_by_player=True)
+            assert fetched is None
+        assert not volume.called
     finally:
         await client.aclose()
 
@@ -481,6 +507,42 @@ async def test_oversized_reply_without_length_is_refused_while_streaming(
         result = await client._transport_get("192.168.1.20", "/Status", retries=1)
         assert result.ok is False
         assert result.detail == "payload too large"
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.parametrize("encoding", ["gzip", "gzip, gzip"])
+@pytest.mark.asyncio
+@respx.mock
+async def test_a_compressed_reply_is_refused_before_it_is_unpacked(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, encoding: str
+) -> None:
+    """The size cap counts unpacked bytes, and by then the memory is already used."""
+
+    def unpack(*_args: object) -> bytes:
+        raise AssertionError("the reply was unpacked")
+
+    monkeypatch.setattr("httpx._decoders.GZipDecoder.decode", unpack)
+    packed = gzip.compress(_JPEG + bytes(1024))
+
+    async def stream() -> AsyncIterator[bytes]:
+        yield packed
+
+    def reply(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, headers={"Content-Encoding": encoding}, content=stream())
+
+    page = respx.get("http://192.168.1.20:11000/Status").mock(side_effect=reply)
+    respx.get("http://192.168.1.20/diagnostics").mock(side_effect=reply)
+    respx.post("http://192.168.1.20/reboot").mock(side_effect=reply)
+    respx.get("http://192.168.1.20:11000/images/a.jpg").mock(side_effect=reply)
+    client = BluOSClient(settings)
+    try:
+        result = await client._transport_get("192.168.1.20", "/Status", retries=1)
+        assert (result.ok, result.detail) == (False, "compressed reply")
+        assert page.calls.last.request.headers["accept-encoding"] == "identity"
+        assert await client.get_diagnostics("192.168.1.20") is None
+        assert await client.reboot("192.168.1.20") is False
+        assert await client.fetch_artwork("192.168.1.20", "/images/a.jpg") is None
     finally:
         await client.aclose()
 

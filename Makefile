@@ -86,7 +86,7 @@ run: install ## Develop: API with reload, then the Vite UI once the API is healt
 
 run-api:
 	@set -e; $(API_PROBE); \
-	cd backend && exec $(PY) -m uvicorn app.main:app --reload --host "$$bind_host" --port "$$port"
+	cd backend && exec $(PY) -m uvicorn app.main:app --reload --no-proxy-headers --host "$$bind_host" --port "$$port"
 
 run-ui:
 	@set -e; $(API_PROBE); \

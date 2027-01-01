@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections import Counter
 from dataclasses import dataclass, field
 
 from app.bluos.client import BluOSClient
@@ -32,6 +33,9 @@ logger = logging.getLogger(__name__)
 # A player that the poller still reaches is kept through this many browses that
 # miss it. One lost LSDP reply or mDNS announce must not drop a working room.
 _MISSED_BROWSES_BEFORE_REMOVAL = 3
+# One chassis answers on one port per zone. No chassis has this many, so a host that
+# announces more is not a player, and it must not use up the fleet by itself.
+_MAX_PLAYERS_PER_ADDRESS = 16
 
 
 @dataclass
@@ -222,6 +226,7 @@ class DiscoveryService:
                         players.append(created)
 
                 players.extend(self._retained_players(players, live_by_endpoint))
+                players = self._within_limits(players, live_by_endpoint)
                 players = drop_stale_follower_claims(players)
                 new_ids = {player.id for player in players}
                 for missing in previous_ids - new_ids:
@@ -294,6 +299,42 @@ class DiscoveryService:
                 self._missed_browses.pop(device.id, None)
         return kept
 
+    def _within_limits(
+        self,
+        players: list[PlayerStatus],
+        live_by_endpoint: dict[str, PlayerStatus],
+    ) -> list[PlayerStatus]:
+        """``players`` without the ones that pass the fleet or the per-address limit.
+
+        Anything on the LAN can answer as any number of players. The ones already in
+        the fleet are counted first, so newcomers cannot push a working room out.
+        Newcomers take turns by address: the first player of every address, then the
+        second of each. A few hosts with many players each cannot fill an empty fleet.
+        """
+        per_address: Counter[str] = Counter()
+        turns: list[tuple[bool, int, str]] = []
+        for player in sorted(players, key=lambda p: p.endpoint not in live_by_endpoint):
+            turn = per_address[player.ip]
+            per_address[player.ip] += 1
+            if turn < _MAX_PLAYERS_PER_ADDRESS:
+                turns.append((player.endpoint not in live_by_endpoint, turn, player.endpoint))
+        kept = {endpoint for _new, _turn, endpoint in sorted(turns)[: self.settings.max_players]}
+        if len(kept) < len(players):
+            logger.warning(
+                "fleet_limit_reached kept=%s left_out=%s", len(kept), len(players) - len(kept)
+            )
+        return [player for player in players if player.endpoint in kept]
+
+    def _may_be_a_player(self, ip: str) -> bool:
+        """Whether an announced address is allowed. Says so in the log when it is not.
+
+        A room that is missing for this reason is otherwise hard to explain.
+        """
+        if self.settings.is_allowed_device_ip(ip):
+            return True
+        logger.info("discovery_address_refused", extra={"device_ip": ip})
+        return False
+
     async def _discover_endpoints(self) -> tuple[list[DiscoveredEndpoint], str]:
         method = self.settings.discovery_method
         by_endpoint: dict[str, DiscoveredEndpoint] = {}
@@ -332,7 +373,7 @@ class DiscoveryService:
                 if not cleaned:
                     continue
                 ip, port = parse_endpoint(cleaned, default_port=self.settings.bluos_port)
-                if not ip or not self.settings.is_allowed_device_ip(ip):
+                if not ip or not self._may_be_a_player(ip):
                     continue
                 by_endpoint[cleaned] = DiscoveredEndpoint(ip=ip, port=port)
                 mdns_added = True
@@ -342,7 +383,7 @@ class DiscoveryService:
         if run_lsdp:
             lsdp_added = False
             for device in lsdp_devices:
-                if not self.settings.is_allowed_device_ip(device.ip):
+                if not self._may_be_a_player(device.ip):
                     continue
                 port = device.port if device.port is not None else self.settings.bluos_port
                 endpoint = format_endpoint(device.ip, port)

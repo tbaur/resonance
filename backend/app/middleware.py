@@ -13,28 +13,30 @@ import logging
 import re
 import time
 import uuid
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from ipaddress import ip_address
 from urllib.parse import unquote_to_bytes, urlsplit
 
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app.auth import REQUEST_HEADER, SESSION_COOKIE, session_cookie_value
+from app.auth import REQUEST_HEADER, SESSION_COOKIE, TokenGuessLimiter, session_cookie_value
 from app.bluos.rate_limit import RateLimiter
 from app.config import Settings, get_settings
 from app.logging import request_id_var
 
 logger = logging.getLogger(__name__)
 
+# Neither base-uri nor form-action falls back to default-src. Left out, injected markup
+# could still repoint the page's relative links or send its forms to another site.
+_CSP_LIMITS = "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 # Album art is proxied through /api/v1/devices/{id}/art, so images stay same-origin.
 _DEFAULT_CSP = (
     "default-src 'self'; "
     "connect-src 'self'; "
     "img-src 'self' data:; "
     "style-src 'self' 'unsafe-inline'; "
-    "script-src 'self'; "
-    "frame-ancestors 'none'"
+    "script-src 'self'; " + _CSP_LIMITS
 )
 # FastAPI Swagger UI loads bundle/CSS from jsDelivr and boots with an inline script.
 _SWAGGER_CSP = (
@@ -42,8 +44,7 @@ _SWAGGER_CSP = (
     "connect-src 'self'; "
     "img-src 'self' data: https: http:; "
     "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
-    "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
-    "frame-ancestors 'none'"
+    "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; " + _CSP_LIMITS
 )
 _SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
@@ -75,6 +76,11 @@ _REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _RATE_PATHS_PER_CLIENT = 64
 _RATE_CLIENTS = 256
 _RATE_OVERFLOW_PATH = "*"
+# The longest request that the API accepts names 256 players, about 34 KB.
+_MAX_BODY_BYTES = 64 * 1024
+_FORWARDED_HEADERS = (b"x-forwarded-for", b"x-forwarded-proto")
+# Any client can send these headers, so the list of peers already named is bounded.
+_MAX_UNTRUSTED_PROXIES = 16
 # Host names a DNS-rebinding page cannot point at this server.
 _LOCAL_HOST_SUFFIXES = (".localhost", ".local")
 
@@ -91,11 +97,13 @@ class RequestContextMiddleware:
     - Host: with no API token, the Host header must be an address, a local
       name, or a configured name, so a DNS-rebinding page cannot read the API.
     - Token: with an API token, a bearer token, X-API-Token, or the session
-      cookie is required.
+      cookie is required. A client that sends many different wrong ones waits.
     - Cross-site writes: a request with side effects must carry
       ``X-Resonance-Request: 1`` (a browser sends it cross-site only after a
       CORS preflight, which a foreign origin fails) and, when it has an
       Origin header, that origin must be this server or a configured one.
+    - Size: the body of a request with side effects may not pass
+      ``_MAX_BODY_BYTES``. The route would otherwise read all of it into memory.
     """
 
     def __init__(self, app: ASGIApp) -> None:
@@ -110,7 +118,9 @@ class RequestContextMiddleware:
         # TypeError on str with non-ASCII characters.
         self._api_token = (settings.api_token or "").strip().encode("utf-8")
         self._session_cookie = session_cookie_value(self._api_token) if self._api_token else b""
+        self._guesses = TokenGuessLimiter()
         self._trusted_proxies = settings.trusted_proxy_set()
+        self._untrusted_proxies: set[str] = set()
         self._allowed_origins = frozenset(o.rstrip("/") for o in settings.cors_origin_list())
         self._allowed_hosts = _allowed_host_names(settings)
 
@@ -123,6 +133,7 @@ class RequestContextMiddleware:
         path = scope.get("path", "")
         peer = (scope.get("client") or ("unknown", 0))[0] or "unknown"
 
+        self._note_untrusted_proxy(scope, peer)
         request_id = _request_id(scope)
         scope.setdefault("state", {})
         scope["state"]["request_id"] = request_id
@@ -143,6 +154,12 @@ class RequestContextMiddleware:
 
         try:
             refusal = await self._refusal(scope, method, path, peer)
+            if refusal is None and path.startswith(_API_PREFIX) and method not in _SAFE_METHODS:
+                body = await _read_body(scope, receive)
+                if body is None:
+                    refusal = (413, "body_too_large", "The request body is too large", None)
+                else:
+                    receive = _replay(body, receive)
             if refusal is not None:
                 status, code, message, extra = refusal
                 await _send_json(
@@ -167,6 +184,24 @@ class RequestContextMiddleware:
                 )
             request_id_var.reset(token)
 
+    def _note_untrusted_proxy(self, scope: Scope, peer: str) -> None:
+        """Say once per peer that its forwarded headers are ignored.
+
+        Behind a proxy that is not listed, every caller shares one address, so they
+        share its limits too, and the session cookie is not marked Secure.
+        """
+        if peer in self._trusted_proxies or peer in self._untrusted_proxies:
+            return
+        if not any(_header_raw(scope, name) for name in _FORWARDED_HEADERS):
+            return
+        if len(self._untrusted_proxies) < _MAX_UNTRUSTED_PROXIES:
+            self._untrusted_proxies.add(peer)
+            logger.warning(
+                "forwarded_headers_ignored peer=%s. If this is your reverse proxy, add it to "
+                "RESONANCE_TRUSTED_PROXIES.",
+                peer,
+            )
+
     async def _refusal(
         self, scope: Scope, method: str, path: str, peer: str
     ) -> tuple[int, str, str, list[tuple[bytes, bytes]] | None] | None:
@@ -182,8 +217,9 @@ class RequestContextMiddleware:
                 None,
             )
         if self._api_token and not exempt:
-            if not _authorized(scope, self._api_token, self._session_cookie):
-                return 401, "unauthorized", "Valid API token required", None
+            refusal = self._token_refusal(scope, peer)
+            if refusal is not None:
+                return refusal
         if method not in _SAFE_METHODS:
             if _header_raw(scope, REQUEST_HEADER) != b"1":
                 return (
@@ -204,6 +240,26 @@ class RequestContextMiddleware:
             if not await self._api_rate.acquire(bucket):
                 return 429, "rate_limited", "Too many requests", [(b"retry-after", b"1")]
         return None
+
+    def _token_refusal(
+        self, scope: Scope, peer: str
+    ) -> tuple[int, str, str, list[tuple[bytes, bytes]] | None] | None:
+        """The error for a request without a valid token, or None when it has one."""
+        client = _client_ip(scope, peer, self._trusted_proxies)
+        credentials = _credentials(scope)
+        wait = self._guesses.seconds_to_wait(client) if credentials else 0
+        if wait:
+            return (
+                429,
+                "too_many_wrong_tokens",
+                "Too many wrong API tokens from this address. Wait a minute, then try again.",
+                [(b"retry-after", str(wait).encode("ascii"))],
+            )
+        if _authorized(scope, self._api_token, self._session_cookie):
+            return None
+        if credentials and self._guesses.note_wrong(client, credentials):
+            logger.warning("wrong_tokens_paused client=%s", client)
+        return 401, "unauthorized", "Valid API token required", None
 
     def _rate_path(self, client: str, path: str) -> str:
         """``path``, or a shared bucket once ``client`` has used its share of paths."""
@@ -304,9 +360,11 @@ def _client_ip(scope: Scope, peer: str, trusted_proxies: set[str]) -> str:
     """
     if peer not in trusted_proxies:
         return peer
-    forwarded = _header_value(scope, b"x-forwarded-for")
-    if not forwarded:
-        return peer
+    # Some proxies add a header of their own instead of extending the client's, so
+    # read every one of them, in order.
+    forwarded = b",".join(
+        value for key, value in scope.get("headers") or [] if key == b"x-forwarded-for"
+    ).decode("latin-1")
     hops = [hop.strip() for hop in forwarded.split(",") if hop.strip()]
     for hop in reversed(hops):
         if hop not in trusted_proxies:
@@ -325,6 +383,17 @@ def _cookie_value(scope: Scope, name: bytes) -> bytes | None:
     return None
 
 
+def _credentials(scope: Scope) -> list[bytes]:
+    """Every token or cookie value that the request presents, right or wrong."""
+    auth = _header_raw(scope, b"authorization") or b""
+    found = (
+        auth[7:].strip() if auth[:7].lower() == b"bearer " else b"",
+        (_header_raw(scope, b"x-api-token") or b"").strip(),
+        _cookie_value(scope, SESSION_COOKIE.encode("ascii")) or b"",
+    )
+    return [value for value in found if value]
+
+
 def _authorized(scope: Scope, token: bytes, session_cookie: bytes) -> bool:
     """Compare credentials as bytes so a non-ASCII value cannot raise."""
     auth = _header_raw(scope, b"authorization")
@@ -341,6 +410,38 @@ def _authorized(scope: Scope, token: bytes, session_cookie: bytes) -> bool:
             return _header_raw(scope, REQUEST_HEADER) == b"1"
         return True
     return False
+
+
+async def _read_body(scope: Scope, receive: Receive) -> list[Message] | None:
+    """The request body as one message, or None once it passes the size limit.
+
+    Counted as it arrives, because a chunked request declares no length. The chunks
+    are joined: kept apart, a body of tiny ones would take far more memory than the
+    limit. A client that leaves early adds its disconnect message.
+    """
+    declared = (_header_raw(scope, b"content-length") or b"").strip()
+    if declared.isdigit() and int(declared[:20]) > _MAX_BODY_BYTES:
+        return None
+    body = bytearray()
+    while True:
+        message = await receive()
+        if message["type"] != "http.request":
+            return [{"type": "http.request", "body": bytes(body), "more_body": True}, message]
+        body += message.get("body", b"")
+        if len(body) > _MAX_BODY_BYTES:
+            return None
+        if not message.get("more_body", False):
+            return [{"type": "http.request", "body": bytes(body), "more_body": False}]
+
+
+def _replay(messages: list[Message], receive: Receive) -> Receive:
+    """A ``receive`` that gives ``messages`` first, then whatever comes after them."""
+    waiting = deque(messages)
+
+    async def replay() -> Message:
+        return waiting.popleft() if waiting else await receive()
+
+    return replay
 
 
 async def _send_json(

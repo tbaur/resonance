@@ -24,6 +24,9 @@ def main() -> None:
         # Keep the JSON logging set up above. uvicorn's default config would
         # replace it with plain-text handlers on its own loggers.
         log_config=None,
+        # uvicorn would believe X-Forwarded-For from any local process or tunnel. The
+        # app reads those headers itself, and only from RESONANCE_TRUSTED_PROXIES.
+        proxy_headers=False,
     )
 
 

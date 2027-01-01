@@ -39,10 +39,21 @@ function isUnauthorized(err: unknown): boolean {
   return err instanceof ApiError && err.status === 401;
 }
 
+/** This address sent too many wrong tokens. The server's message says how long to wait. */
+function isPaused(err: unknown): err is ApiError {
+  return err instanceof ApiError && err.code === 'too_many_wrong_tokens';
+}
+
+function signInError(err: unknown): string {
+  if (isUnauthorized(err)) return 'That token does not match the one set on the server.';
+  if (isPaused(err)) return err.message;
+  return 'Could not reach Resonance. Check the connection and try again.';
+}
+
 /**
  * Read the fleet into the store. Ready when that works, `token` on a 401, `refused` on
- * another 400 or 403 (such as a host name the server does not answer to), and
- * `unreachable` when the server did not answer.
+ * another 400 or 403 (such as a host name the server does not answer to) or while this
+ * address has to wait, and `unreachable` when the server did not answer.
  */
 async function probe(): Promise<GateState> {
   try {
@@ -52,7 +63,7 @@ async function probe(): Promise<GateState> {
   } catch (err) {
     dropHandoff();
     if (isUnauthorized(err)) return { kind: 'token' };
-    if (err instanceof ApiError && (err.status === 400 || err.status === 403)) {
+    if (err instanceof ApiError && (err.status === 400 || err.status === 403 || isPaused(err))) {
       return { kind: 'refused', message: err.message, code: err.code };
     }
     return { kind: 'unreachable' };
@@ -200,11 +211,7 @@ function TokenForm({ onAccepted }: { onAccepted: () => Promise<void> }) {
       await onAccepted();
       setBusy(false);
     } catch (err) {
-      setError(
-        isUnauthorized(err)
-          ? 'That token does not match the one set on the server.'
-          : 'Could not reach Resonance. Check the connection and try again.',
-      );
+      setError(signInError(err));
       setBusy(false);
       inputRef.current?.select();
     }

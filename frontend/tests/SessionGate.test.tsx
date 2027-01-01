@@ -28,10 +28,12 @@ vi.mock('@/api/client', () => ({
   },
 }));
 
-async function apiError(status: number) {
+async function apiError(status: number, code = 'x', message = 'x') {
   const { ApiError } = await import('@/api/types');
-  return new ApiError(status, { error: 'x', message: 'x', code: 'x', request_id: '-' });
+  return new ApiError(status, { error: code, message, code, request_id: '-' });
 }
+
+const WAIT = 'Too many wrong API tokens from this address. Wait a minute, then try again.';
 
 function renderGate() {
   return render(
@@ -79,6 +81,26 @@ describe('SessionGate token form', () => {
     fireEvent.submit(must(screen.getByLabelText('API token').closest('form'), 'token form'));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not reach Resonance');
+  });
+
+  it('says to wait after too many wrong tokens', async () => {
+    listDevices.mockRejectedValue(await apiError(401));
+    openSession.mockRejectedValue(await apiError(429, 'too_many_wrong_tokens', WAIT));
+    renderGate();
+
+    fireEvent.change(await screen.findByLabelText('API token'), { target: { value: 'token' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(WAIT);
+  });
+
+  it('shows the wait, not a dead server, when a page opens during it', async () => {
+    listDevices.mockRejectedValue(await apiError(429, 'too_many_wrong_tokens', WAIT));
+    renderGate();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(WAIT);
+    expect(screen.queryByText('Can’t reach Resonance')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled();
   });
 
   it('shows and hides the token', async () => {

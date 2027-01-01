@@ -66,3 +66,36 @@ def test_allowed_hosts_parse_lowercase() -> None:
     assert Settings(allowed_hosts=" Music.Example.NET , ").allowed_host_set() == {
         "music.example.net"
     }
+
+
+@pytest.mark.parametrize(
+    ("ip", "default", "non_private"),
+    [
+        ("192.168.1.20", True, True),
+        ("10.0.0.20", True, True),
+        ("203.0.113.9", True, True),
+        ("8.8.8.8", False, True),
+        ("169.254.169.254", False, True),
+        ("0.0.0.0", False, False),
+        ("0.0.0.1", False, False),
+        ("127.0.0.1", False, False),
+        ("127.1.2.3", False, False),
+        ("224.0.0.251", False, False),
+        ("240.0.0.1", False, False),
+        ("255.255.255.255", False, False),
+    ],
+)
+def test_which_addresses_may_be_a_player(ip: str, default: bool, non_private: bool) -> None:
+    """0.0.0.0 counts as private in Python, and connecting to it reaches this machine."""
+    assert Settings().is_allowed_device_ip(ip) is default
+    assert Settings(allow_non_private_ips=True).is_allowed_device_ip(ip) is non_private
+
+
+def test_a_short_api_token_stops_the_start_without_being_printed() -> None:
+    with pytest.raises(ValidationError) as caught:
+        Settings(api_token=" hunter2 ")
+    assert "at least 12 characters" in str(caught.value)
+    assert "hunter2" not in str(caught.value)
+    assert Settings(api_token=" secret-token ").api_token == "secret-token"
+    # No token at all is still allowed.
+    assert Settings(api_token="  ").api_token == ""

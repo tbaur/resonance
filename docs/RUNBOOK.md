@@ -17,7 +17,7 @@ Or two terminals (start UI only after healthz returns 200):
 cd backend
 python3 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]" -c constraints.txt -c constraints-dev.txt
-uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+uvicorn app.main:app --reload --no-proxy-headers --host 127.0.0.1 --port 8000
 # or: resonance
 
 # Terminal 2 — UI
@@ -92,6 +92,9 @@ Under `make run`, Vite proxies `/api` → the API. CORS defaults allow both `htt
 | `401 unauthorized` from API, or the token form comes back | The token is missing or wrong, or `RESONANCE_API_TOKEN` changed since this browser signed in (that ends every session) | Enter the current token in the form. Scripts send `Authorization: Bearer <token>` |
 | `403 missing_request_header` from a script | Writes need `X-Resonance-Request: 1` | Send that header on every `POST` |
 | `403 origin_not_allowed` | A page on another origin sent a write, or a reverse proxy changes the `Host` header so the page no longer looks same-origin | Add that origin to `RESONANCE_CORS_ORIGINS` if it is yours, or have the proxy pass `Host` through |
+| `429 too_many_wrong_tokens`, or the page says to wait a minute | This address sent 10 different wrong tokens within a minute | Wait for the minute to pass, then enter the right token. If it happens to people who didn't mistype, a proxy in front of Resonance makes everyone look like one client: set `RESONANCE_TRUSTED_PROXIES` |
+| Logs show `forwarded_headers_ignored` | A reverse proxy that isn't in `RESONANCE_TRUSTED_PROXIES` sends `X-Forwarded-For` or `X-Forwarded-Proto` | If the address in the log is your proxy, add it. Until then everyone behind it shares one set of limits, and the session cookie isn't marked `Secure` |
+| The server stops at startup and names `RESONANCE_API_TOKEN` | The token has fewer than 12 characters | Set a longer one, for example from `openssl rand -hex 32`. Every browser then signs in again |
 | `400 host_not_allowed`, or the page says **Resonance refused this page** | No token is set and the request used a host name this server does not know, such as a reverse proxy's or a plain LAN name | Open it by IP address or `localhost`, add the name to `RESONANCE_ALLOWED_HOSTS`, or set `RESONANCE_API_TOKEN` |
 | `npm run build` or `make serve` stops with `VITE_API_TOKEN is set` | A `frontend/.env` from older instructions builds the token into the page | Delete the `VITE_API_TOKEN` line; the browser asks for the token instead |
 | Footer shows `(server v…)` | The page is older or newer than the server. A tab that was open during an upgrade keeps the old page | Reload the page. A new visit loads the build that the server has, and `make serve` builds again each time it starts |
@@ -124,17 +127,19 @@ A crash should start that same process again. Example:
 [Service]
 WorkingDirectory=/opt/resonance/backend
 EnvironmentFile=/opt/resonance/.env
-ExecStart=/opt/resonance/backend/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000
+ExecStart=/opt/resonance/backend/.venv/bin/uvicorn app.main:app --no-proxy-headers --host 127.0.0.1 --port 8000
 Restart=on-failure
 ```
+
+Keep `--no-proxy-headers` when you start uvicorn yourself. Without it uvicorn believes `X-Forwarded-For` from any local process or tunnel, and someone guessing the API token could pretend to be a new client each time. Resonance reads that header itself, from `RESONANCE_TRUSTED_PROXIES` only. `resonance` and `make` already do this.
 
 After a restart the health log is empty, discovery runs again, and rooms stay stale or offline until the first successful long-poll. Readiness (`/api/v1/readyz`) reports `discovery_age_seconds`, `stale_count`, and `slow_poll_count`. It returns 503 when the poller task has stopped ticking. It does not include player names or addresses.
 
 ## Logs
 
-Stdout carries one JSON object per line, uvicorn's own lines included, and each has `request_id`. Every HTTP request emits `http_request` with method, path, status, and `duration_ms`, including requests refused with 400, 401, 403, or 429; an open SSE stream is the only exception. A client may send its own `X-Request-ID` (1 to 64 letters, digits, `.`, `_`, or `-`); anything else is replaced. Control paths emit `control_op` / `control_failed` / `control_during_grace` with `op`, `device_id`, and `device_ip`, and `control_failed` names `failure_kind`. Fleet-wide actions log per-device results plus `fleet_action_complete` (`action`, `succeeded`, `failed`, and `skipped_muted` for volume). Scoped fleet volume also logs `fleet_volume_targets` with `target_count` / `scoped`. Stop-after-ungroup warnings include `role` (`slave` / `primary`).
+Stdout carries one JSON object per line, uvicorn's own lines included, and each has `request_id`. Every HTTP request emits `http_request` with method, path, status, and `duration_ms`, including requests refused with 400, 401, 403, 413, or 429; an open SSE stream is the only exception. A client that has to wait after too many wrong tokens logs `wrong_tokens_paused` with its address. A client may send its own `X-Request-ID` (1 to 64 letters, digits, `.`, `_`, or `-`); anything else is replaced. Control paths emit `control_op` / `control_failed` / `control_during_grace` with `op`, `device_id`, and `device_ip`, and `control_failed` names `failure_kind`. Fleet-wide actions log per-device results plus `fleet_action_complete` (`action`, `succeeded`, `failed`, and `skipped_muted` for volume). Scoped fleet volume also logs `fleet_volume_targets` with `target_count` / `scoped`. Stop-after-ungroup warnings include `role` (`slave` / `primary`).
 
-Poller misses log `player_stale` on the first miss and `player_offline` at the circuit threshold, both at INFO with `failure_kind`; `poll_device_error` is the per-miss line at DEBUG. `device_watch_failed` and `poller_cycle_failed` are errors in the poller itself. Discovery logs `discovery_complete`, `enrich_failed` and `enrich_unverified` (an announced address that did not answer `/SyncStatus`, so it was not added), and `discovery_kept_unannounced`. Cover art logs `artwork_refused` and `artwork_fetch_failed` with `failure_kind`. Correlate UI toast request IDs with log lines.
+Poller misses log `player_stale` on the first miss and `player_offline` at the circuit threshold, both at INFO with `failure_kind`; `poll_device_error` is the per-miss line at DEBUG. `device_watch_failed` and `poller_cycle_failed` are errors in the poller itself. Discovery logs `discovery_complete`, `enrich_failed` and `enrich_unverified` (an announced address that did not answer `/SyncStatus`, so it was not added), `discovery_address_refused` (an address that can't be a player, or a link-local one, which needs `RESONANCE_ALLOW_NON_PRIVATE_IPS`), and `discovery_kept_unannounced`. Cover art logs `artwork_refused` and `artwork_fetch_failed` with `failure_kind`. Correlate UI toast request IDs with log lines.
 
 ## See also
 

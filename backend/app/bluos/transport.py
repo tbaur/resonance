@@ -37,6 +37,15 @@ def _failure_kind(result: CallResult) -> str:
     return result.kind or "unreachable"
 
 
+def _is_compressed(response: httpx.Response) -> bool:
+    """True when the body would be unpacked while it is read.
+
+    Every request asks for plain replies. A few hundred compressed bytes can unpack
+    to gigabytes, and the client unpacks a whole chunk before the size cap sees it.
+    """
+    return response.headers.get("content-encoding", "").strip().lower() not in {"", "identity"}
+
+
 async def _read_capped(response: httpx.Response, limit: int) -> bytes | None:
     """The whole body, or None once it passes ``limit`` bytes."""
     declared = response.headers.get("content-length", "")
@@ -68,11 +77,11 @@ async def _read_limited(response: httpx.Response, limit: int) -> bytes | None:
 
 @dataclass(frozen=True)
 class FetchedResponse:
-    """Status and size-capped body of a device reply. ``too_large`` means no body was kept."""
+    """Status and size-capped body of a device reply. ``refused`` says why no body was kept."""
 
     status_code: int
     content: bytes = b""
-    too_large: bool = False
+    refused: str = ""
 
     @property
     def text(self) -> str:
@@ -138,9 +147,12 @@ class BluOSTransport:
         self._owns_client = client is None
         # Manual redirects so each Location host is re-validated (BluOS may
         # 301 /Settings from :11000 -> :11001 on the same device IP).
-        # Keepalive room for per-player Status long-polls plus control calls.
-        pool = max(48, settings.max_concurrent_device_calls + 24)
+        # Every player holds one long-poll. Leave room for all of them plus the
+        # other calls, or a big fleet makes its own reads wait for a connection.
+        pool = settings.max_players + settings.max_concurrent_device_calls
         self._client = client or httpx.AsyncClient(
+            # See _is_compressed.
+            headers={"Accept-Encoding": "identity"},
             timeout=settings.device_http_timeout,
             follow_redirects=False,
             limits=httpx.Limits(
@@ -224,16 +236,25 @@ class BluOSTransport:
         *,
         data: dict[str, str] | None = None,
         timeout: float | httpx.Timeout | None = None,
+        limit: int | None = None,
     ) -> tuple[FetchedResponse, str | None]:
-        """One request. Returns the capped reply and its Location header, if any."""
+        """One request. Returns the capped reply and its Location header, if any.
+
+        ``limit`` lowers the size cap for a page that is known to be small.
+        """
+        cap = self.settings.max_xml_size
+        if limit is not None:
+            cap = min(cap, limit)
         request_timeout = httpx.USE_CLIENT_DEFAULT if timeout is None else timeout
         async with self._client.stream(method, url, data=data, timeout=request_timeout) as response:
             location = response.headers.get("Location")
             if response.status_code in _REDIRECT_STATUSES and location:
                 return FetchedResponse(response.status_code), location
-            body = await _read_limited(response, self.settings.max_xml_size)
+            if _is_compressed(response):
+                return FetchedResponse(response.status_code, refused="compressed reply"), None
+            body = await _read_limited(response, cap)
             if body is None:
-                return FetchedResponse(response.status_code, too_large=True), None
+                return FetchedResponse(response.status_code, refused="payload too large"), None
             return FetchedResponse(response.status_code, body), None
 
     async def _follow_get(
@@ -242,10 +263,13 @@ class BluOSTransport:
         url: str,
         *,
         timeout: float | httpx.Timeout | None = None,
+        limit: int | None = None,
     ) -> FetchedResponse | None:
         current = url
         for _ in range(_MAX_REDIRECTS + 1):
-            response, location = await self._fetch_capped("GET", current, timeout=timeout)
+            response, location = await self._fetch_capped(
+                "GET", current, timeout=timeout, limit=limit
+            )
             if location is None:
                 return response
             nxt = self._redirect_target_allowed(origin_ip, current, location)
@@ -302,6 +326,9 @@ class BluOSTransport:
                 return response.status_code, response.headers.get("Location", ""), None
             if response.status_code != 200:
                 return response.status_code, "", None
+            if _is_compressed(response):
+                logger.warning("compressed_artwork_refused", extra={"url": url})
+                return 200, "", None
             return 200, "", await _read_capped(response, MAX_ARTWORK_BYTES)
 
     async def _follow_artwork_get(
@@ -423,13 +450,14 @@ class BluOSTransport:
                         response.status_code,
                     )
                     return CallResult.failure("http_status", str(response.status_code))
-                if response.too_large:
+                if response.refused:
                     logger.warning(
-                        "payload_too_large endpoint=%s path=%s",
+                        "reply_refused endpoint=%s path=%s",
                         endpoint_key,
                         path,
+                        extra={"failure_kind": response.refused},
                     )
-                    return CallResult.failure("rejected", "payload too large")
+                    return CallResult.failure("rejected", response.refused)
                 return CallResult.success(response.content)
             except httpx.TimeoutException as exc:
                 last_error = exc

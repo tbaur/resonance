@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html>
+  <head><meta charset="utf-8"><title>Diagnostics</title></head>
+  <body>
+    <div class="bs-page" id="page">
+      <script type="text/javascript">
+        function setMode(sel) { fetch("/diagnostics?mode=" + sel.value); }
+      </script>
+      <div class="bs-header">
+        <a class="bs-nav-icon back" href="/" aria-label="Back">Back</a>
+        <h1>Diagnostics</h1>
+        <a class="bs-nav-icon home" href="/" aria-label="Home">Home</a>
+      </div>
+      <div class="bs-content">
+        <dl class="diag-kv">
+          <dt>Connected to Network:</dt><dd>example</dd>
+          <dt>Signal Strength:</dt><dd>-52 dBm</dd>
+          <dt>IP Address:</dt><dd>192.168.1.35</dd>
+          <dt>MAC Address:</dt><dd>02:00:00:00:00:12</dd>
+          <dt>BluOS Version:</dt><dd>4.18.26</dd>
+          <dt>MCU Version:</dt><dd>v1.00</dd>
+          <dt>Uptime:</dt><dd>37h13m24s</dd>
+          <dt>Total Songs:</dt><dd>0</dd>
+          <dt></dt><dd><a class="bs-button" href="/delete_index?noheader=0">Rebuild Index</a></dd>
+        </dl>
+        <p>Diagnostic Output:<br></p>
+        <dl class="diag-kv">
+          <dt>Other Players:</dt><dd></dd>
+          <dt><a href="http://192.168.1.36/diagnostics">Zone One</a></dt><dd></dd>
+        </dl>
+      </div>
+    </div>
+  </body>
+</html>

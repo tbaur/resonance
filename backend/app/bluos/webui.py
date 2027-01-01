@@ -9,13 +9,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
 import time
 import xml.etree.ElementTree as ET
 from urllib.parse import quote
 
 import httpx
 
+from app.bluos.pages import MAX_PAGE_BYTES, parse_diagnostics, parse_upgrade
 from app.bluos.result import CallResult, classify_control_body
 from app.bluos.transport import BluOSTransport
 from app.bluos.xml import safe_parse_xml
@@ -34,13 +34,6 @@ _XML_TRUE = frozenset({"true", "1", "yes"})
 # /diagnostics can stall while the player enumerates peers; control GETs stay at 3s.
 _WEB_UI_GET_TIMEOUT = 10.0
 _WEB_UI_GET_ATTEMPTS = 2
-_UPTIME_PATTERNS = (
-    re.compile(
-        r"Uptime:\s*</div>\s*<div[^>]*>\s*([^<]+?)\s*</div>",
-        re.IGNORECASE | re.DOTALL,
-    ),
-    re.compile(r"Uptime:\s*</[^>]+>\s*([^<\s]+)", re.IGNORECASE),
-)
 
 
 def _xml_flag(node: ET.Element, attr: str) -> bool:
@@ -158,11 +151,18 @@ class BluOSWebUIMixin(BluOSTransport):
         for attempt in range(_WEB_UI_GET_ATTEMPTS):
             try:
                 async with self._sem:
-                    response = await self._follow_get(sanitized, url, timeout=timeout)
+                    response = await self._follow_get(
+                        sanitized, url, timeout=timeout, limit=MAX_PAGE_BYTES
+                    )
                 if response is None or response.status_code >= 400:
                     return None
-                if response.too_large:
-                    logger.warning("payload_too_large ip=%s path=%s", sanitized, path)
+                if response.refused:
+                    logger.warning(
+                        "reply_refused ip=%s path=%s",
+                        sanitized,
+                        path,
+                        extra={"failure_kind": response.refused},
+                    )
                     return None
                 return response.text
             except httpx.TimeoutException as exc:
@@ -195,8 +195,8 @@ class BluOSWebUIMixin(BluOSTransport):
                 return self._ok(CallResult.failure("rejected", "redirect blocked"))
             if response.status_code >= 400:
                 return self._ok(CallResult.failure("http_status", str(response.status_code)))
-            if response.too_large:
-                return self._ok(CallResult.failure("rejected", "payload too large"))
+            if response.refused:
+                return self._ok(CallResult.failure("rejected", response.refused))
             return self._ok(
                 classify_control_body(
                     response.content,
@@ -213,75 +213,14 @@ class BluOSWebUIMixin(BluOSTransport):
             logger.debug("web_ui_post_failed ip=%s path=%s err=%s", sanitized, path, exc)
             return self._ok(CallResult.failure("transport", type(exc).__name__))
 
-    @staticmethod
-    def _parse_diagnostics_html(html: str) -> dict[str, str]:
-        pairs = re.findall(
-            r'<div class="ui-block-a">\s*([^<:]+?)\s*:?\s*</div>\s*'
-            r'<div class="ui-block-b">\s*(.*?)\s*</div>',
-            html,
-            re.IGNORECASE | re.DOTALL,
-        )
-        label_map = {
-            "connected to network": "network_name",
-            "signal strength": "signal_strength",
-            "ip address": "web_ip",
-            "mac address": "web_mac",
-            "bluos version": "web_fw",
-            "uptime": "uptime",
-            "total songs": "total_songs",
-        }
-        out: dict[str, str] = {}
-        for label, value in pairs:
-            key = label_map.get(re.sub(r"\s+", " ", label.strip().lower()))
-            if not key:
-                continue
-            cleaned = re.sub(r"<[^>]+>", "", value).strip()
-            if cleaned:
-                out[key] = cleaned
-        if "uptime" not in out:
-            extracted = BluOSWebUIMixin._extract_uptime(html)
-            if extracted:
-                out["uptime"] = extracted
-        return out
-
-    @staticmethod
-    def _extract_uptime(html: str) -> str:
-        for pattern in _UPTIME_PATTERNS:
-            match = pattern.search(html)
-            if not match:
-                continue
-            cleaned = re.sub(r"<[^>]+>", "", match.group(1)).strip()
-            if cleaned:
-                return cleaned
-        return ""
-
     async def get_diagnostics(self, ip: str) -> dict[str, str] | None:
         html = await self._get_web_ui(ip, "/diagnostics")
         if html is None:
             return None
-        parsed = self._parse_diagnostics_html(html)
+        parsed = parse_diagnostics(html)
         if not parsed.get("uptime"):
             logger.warning("diagnostics_uptime_missing endpoint=%s html_len=%s", ip, len(html))
-        return parsed or {}
-
-    @staticmethod
-    def _parse_upgrade_html(html: str) -> tuple[bool, str]:
-        content_match = re.search(
-            r'data-role="content"[^>]*>(.*?)</div>',
-            html,
-            re.IGNORECASE | re.DOTALL,
-        )
-        chunk = content_match.group(1) if content_match else html
-        text_body = re.sub(r"<[^>]+>", " ", chunk)
-        text_body = re.sub(r"\s+", " ", text_body).strip()
-        lowered = text_body.lower()
-        if "no update available" in lowered:
-            return False, text_body or "No update available."
-        if "update available" in lowered or "i want it now" in lowered:
-            return True, text_body or "Update available."
-        if text_body:
-            return False, text_body
-        return False, "Upgrade status unknown."
+        return parsed
 
     async def get_upgrade_status(
         self, ip: str, *, device_id: str = "", name: str = "", current_fw: str = ""
@@ -301,7 +240,7 @@ class BluOSWebUIMixin(BluOSTransport):
                 message="Upgrade check failed",
                 ok=False,
             )
-        available, message = self._parse_upgrade_html(html)
+        available, message = parse_upgrade(html)
         return UpgradeStatus(
             device_id=device_id,
             name=name,

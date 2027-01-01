@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 from functools import lru_cache
-from ipaddress import IPv4Address, ip_address
+from ipaddress import IPv4Address, IPv4Network, ip_address
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
@@ -19,6 +19,10 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 DiscoveryMethod = Literal["mdns", "lsdp", "both"]
 
 _MAX_URL_LENGTH = 2000
+# Long enough that guessing it at the rate app.auth allows is hopeless.
+MIN_API_TOKEN_LENGTH = 12
+# 0.0.0.0 connects to this machine, like loopback does.
+_THIS_HOST = IPv4Network("0.0.0.0/8")
 
 # Repo root `.env` (docs) plus cwd `.env` when running from backend/
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -36,6 +40,8 @@ class Settings(BaseSettings):
         env_file=_ENV_FILES,
         env_file_encoding="utf-8",
         extra="ignore",
+        # A startup error prints its input otherwise, and that can be the API token.
+        hide_input_in_errors=True,
     )
 
     host: str = "127.0.0.1"
@@ -56,6 +62,8 @@ class Settings(BaseSettings):
     discovery_cache_ttl: float = Field(default=300.0, ge=0.0, le=3600.0)
     empty_fleet_rediscovery_seconds: float = Field(default=30.0, ge=5.0, le=600.0)
     allow_non_private_ips: bool = False
+    # Each player holds a connection open, so the fleet needs an upper limit.
+    max_players: int = Field(default=64, ge=1, le=256)
 
     poll_interval: float = Field(default=3.0, ge=1.0, le=60.0)
     device_http_timeout: float = Field(default=3.0, ge=0.5, le=30.0)
@@ -105,6 +113,17 @@ class Settings(BaseSettings):
             raise ValueError(f"invalid bind host: {value}") from exc
         return value
 
+    @field_validator("api_token")
+    @classmethod
+    def validate_api_token(cls, value: str) -> str:
+        value = value.strip()
+        if value and len(value) < MIN_API_TOKEN_LENGTH:
+            raise ValueError(
+                f"RESONANCE_API_TOKEN must have at least {MIN_API_TOKEN_LENGTH} characters. "
+                "`openssl rand -hex 32` makes a good one"
+            )
+        return value
+
     @field_validator("valence_url")
     @classmethod
     def validate_valence_url(cls, value: str) -> str:
@@ -145,15 +164,23 @@ class Settings(BaseSettings):
         return self.host in {"127.0.0.1", "localhost", "::1"}
 
     def is_allowed_device_ip(self, ip: str) -> bool:
+        """Whether ``ip`` may be a player. Anything on the LAN can announce any address.
+
+        This machine, multicast, and reserved addresses (broadcast among them) are
+        never players. Link-local ones are refused by default, because cloud and
+        router services listen there. ``allow_non_private_ips`` accepts those too.
+        """
         try:
             addr = ip_address(ip)
         except ValueError:
             return False
         if not isinstance(addr, IPv4Address):
             return False
+        if addr.is_loopback or addr in _THIS_HOST or addr.is_multicast or addr.is_reserved:
+            return False
         if self.allow_non_private_ips:
-            return not (addr.is_loopback or addr.is_multicast or addr.is_unspecified)
-        return addr.is_private and not addr.is_loopback
+            return True
+        return addr.is_private and not addr.is_link_local
 
 
 @lru_cache
