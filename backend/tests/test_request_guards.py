@@ -24,7 +24,7 @@ from app.auth import (
     session_cookie_value,
 )
 from app.config import Settings, get_settings
-from app.middleware import _client_ip, _host_name
+from app.middleware import _client_ip, _host_name, _read_body, _replay
 from tests.helpers import API_BASE, API_HEADERS, app_with_players
 
 
@@ -395,3 +395,76 @@ def test_tracked_clients_are_bounded() -> None:
     for host in range(5000):
         limiter.note_wrong(f"client-{host}", [b"guess"])
     assert len(limiter._clients) == 1024
+
+
+@pytest.mark.asyncio
+async def test_an_oversized_body_is_refused_without_reading_it_all(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sent = 0
+
+    async def endless() -> AsyncIterator[bytes]:
+        nonlocal sent
+        while True:
+            sent += 1024
+            yield b" " * 1024
+
+    headers = {**API_HEADERS, "Content-Type": "application/json"}
+    async with _http(_settings(), monkeypatch) as http:
+        # Chunked, so nothing declares the length. Reading to the end would never return.
+        chunked = await http.post("/api/v1/fleet/volume", content=endless(), headers=headers)
+        assert chunked.status_code == 413
+        assert chunked.json()["code"] == "body_too_large"
+        assert sent <= 66 * 1024
+        declared = await http.post(
+            "/api/v1/fleet/volume", content=b" " * (64 * 1024 + 1), headers=headers
+        )
+        assert declared.status_code == 413
+        # Other refusals come first, so a body is never read for a request that has no right.
+        foreign = await http.post("/api/v1/fleet/volume", content=endless())
+        assert foreign.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_the_longest_valid_body_still_works(monkeypatch: pytest.MonkeyPatch) -> None:
+    ids = ["x" * 128] * 255 + ["player-zone-m"]
+    async with _http(_settings(), monkeypatch) as http:
+        set_volume = AsyncMock(return_value=True)
+        monkeypatch.setattr("app.bluos.client.BluOSClient.set_volume", set_volume)
+        response = await http.post(
+            "/api/v1/fleet/volume", json={"level": 20, "device_ids": ids}, headers=API_HEADERS
+        )
+    assert response.status_code == 200
+    assert response.json()["succeeded"] == 1
+
+
+@pytest.mark.asyncio
+async def test_a_body_in_tiny_chunks_is_kept_as_one_message() -> None:
+    chunks = iter(
+        [{"type": "http.request", "body": b"x", "more_body": True}] * 1000
+        + [{"type": "http.request", "body": b"", "more_body": False}]
+    )
+
+    async def receive() -> dict[str, object]:
+        return next(chunks)
+
+    body = await _read_body({"headers": []}, receive)
+    assert body == [{"type": "http.request", "body": b"x" * 1000, "more_body": False}]
+
+
+@pytest.mark.asyncio
+async def test_a_client_that_leaves_while_sending_ends_the_request() -> None:
+    """The disconnect is passed on, so the route sees it instead of waiting for more."""
+    messages = [
+        {"type": "http.request", "body": b"{", "more_body": True},
+        {"type": "http.disconnect"},
+    ]
+    source = iter(messages)
+
+    async def receive() -> dict[str, object]:
+        return next(source)
+
+    body = await _read_body({"headers": []}, receive)
+    assert body == messages
+    replay = _replay(body, receive)
+    assert [await replay(), await replay()] == messages

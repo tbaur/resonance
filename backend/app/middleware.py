@@ -13,7 +13,7 @@ import logging
 import re
 import time
 import uuid
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from ipaddress import ip_address
 from urllib.parse import unquote_to_bytes, urlsplit
 
@@ -75,6 +75,8 @@ _REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _RATE_PATHS_PER_CLIENT = 64
 _RATE_CLIENTS = 256
 _RATE_OVERFLOW_PATH = "*"
+# The longest request that the API accepts names 256 players, about 34 KB.
+_MAX_BODY_BYTES = 64 * 1024
 _FORWARDED_HEADERS = (b"x-forwarded-for", b"x-forwarded-proto")
 # Any client can send these headers, so the list of peers already named is bounded.
 _MAX_UNTRUSTED_PROXIES = 16
@@ -99,6 +101,8 @@ class RequestContextMiddleware:
       ``X-Resonance-Request: 1`` (a browser sends it cross-site only after a
       CORS preflight, which a foreign origin fails) and, when it has an
       Origin header, that origin must be this server or a configured one.
+    - Size: the body of a request with side effects may not pass
+      ``_MAX_BODY_BYTES``. The route would otherwise read all of it into memory.
     """
 
     def __init__(self, app: ASGIApp) -> None:
@@ -149,6 +153,12 @@ class RequestContextMiddleware:
 
         try:
             refusal = await self._refusal(scope, method, path, peer)
+            if refusal is None and path.startswith(_API_PREFIX) and method not in _SAFE_METHODS:
+                body = await _read_body(scope, receive)
+                if body is None:
+                    refusal = (413, "body_too_large", "The request body is too large", None)
+                else:
+                    receive = _replay(body, receive)
             if refusal is not None:
                 status, code, message, extra = refusal
                 await _send_json(
@@ -399,6 +409,38 @@ def _authorized(scope: Scope, token: bytes, session_cookie: bytes) -> bool:
             return _header_raw(scope, REQUEST_HEADER) == b"1"
         return True
     return False
+
+
+async def _read_body(scope: Scope, receive: Receive) -> list[Message] | None:
+    """The request body as one message, or None once it passes the size limit.
+
+    Counted as it arrives, because a chunked request declares no length. The chunks
+    are joined: kept apart, a body of tiny ones would take far more memory than the
+    limit. A client that leaves early adds its disconnect message.
+    """
+    declared = (_header_raw(scope, b"content-length") or b"").strip()
+    if declared.isdigit() and int(declared[:20]) > _MAX_BODY_BYTES:
+        return None
+    body = bytearray()
+    while True:
+        message = await receive()
+        if message["type"] != "http.request":
+            return [{"type": "http.request", "body": bytes(body), "more_body": True}, message]
+        body += message.get("body", b"")
+        if len(body) > _MAX_BODY_BYTES:
+            return None
+        if not message.get("more_body", False):
+            return [{"type": "http.request", "body": bytes(body), "more_body": False}]
+
+
+def _replay(messages: list[Message], receive: Receive) -> Receive:
+    """A ``receive`` that gives ``messages`` first, then whatever comes after them."""
+    waiting = deque(messages)
+
+    async def replay() -> Message:
+        return waiting.popleft() if waiting else await receive()
+
+    return replay
 
 
 async def _send_json(

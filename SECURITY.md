@@ -36,6 +36,7 @@ The backend applies:
 - A `Host` header check when no token is set, so a DNS-rebinding page cannot read or drive the API
 - Device replies read in chunks and refused once they pass the XML size cap
 - XML size/depth/element caps (including sync-control response OK checks via the hardened parser)
+- A 64 KB limit on the body of an API write
 - Pydantic input validation and HTTP security headers
 - Dependency auditing via Dependabot (npm, pip, GitHub Actions), dependency review on pull requests, CodeQL, `npm audit`, and `pip-audit` in CI
 
