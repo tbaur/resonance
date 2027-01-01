@@ -27,14 +27,16 @@ from app.logging import request_id_var
 
 logger = logging.getLogger(__name__)
 
+# Neither base-uri nor form-action falls back to default-src. Left out, injected markup
+# could still repoint the page's relative links or send its forms to another site.
+_CSP_LIMITS = "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 # Album art is proxied through /api/v1/devices/{id}/art, so images stay same-origin.
 _DEFAULT_CSP = (
     "default-src 'self'; "
     "connect-src 'self'; "
     "img-src 'self' data:; "
     "style-src 'self' 'unsafe-inline'; "
-    "script-src 'self'; "
-    "frame-ancestors 'none'"
+    "script-src 'self'; " + _CSP_LIMITS
 )
 # FastAPI Swagger UI loads bundle/CSS from jsDelivr and boots with an inline script.
 _SWAGGER_CSP = (
@@ -42,8 +44,7 @@ _SWAGGER_CSP = (
     "connect-src 'self'; "
     "img-src 'self' data: https: http:; "
     "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
-    "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
-    "frame-ancestors 'none'"
+    "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; " + _CSP_LIMITS
 )
 _SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",

@@ -468,3 +468,21 @@ async def test_a_client_that_leaves_while_sending_ends_the_request() -> None:
     assert body == messages
     replay = _replay(body, receive)
     assert [await replay(), await replay()] == messages
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["/", "/api/docs", "/api/v1/devices"])
+async def test_every_page_limits_where_injected_markup_can_point(
+    monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    async with _http(_settings(enable_openapi=True), monkeypatch) as http:
+        response = await http.get(path)
+    assert response.status_code == 200
+    policy = response.headers["content-security-policy"].split("; ")
+    for rule in (
+        "object-src 'none'",
+        "base-uri 'none'",
+        "form-action 'self'",
+        "frame-ancestors 'none'",
+    ):
+        assert policy.count(rule) == 1

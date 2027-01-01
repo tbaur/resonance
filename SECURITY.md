@@ -65,4 +65,4 @@ Local development: `make run` (UI `:8765`, API `:8000`). Everyday single process
 
 ---
 
-*Last updated: 2026-12-21*
+*Last updated: 2027-01-01*
