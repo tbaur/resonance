@@ -27,6 +27,8 @@ _HOSTILE_PAGES = {
     "spaces after uptime": "'Uptime:</div><div>' + ' ' * n",
     "open brackets": "'<' * n",
     "content blocks": "'data-role=\"content\">' * (n // 20)",
+    "nested content": "'<div class=\"bs-content\">' * (n // 24)",
+    "open list entries": "'<dt>a<dd>b' * (n // 10)",
 }
 
 
@@ -54,6 +56,35 @@ def test_diagnostics_reads_nested_markup_and_entities() -> None:
         '<div class="ui-block-a">Unknown:</div><div class="ui-block-b">1</div>'
     )
     assert parsed == {"network_name": "Zone & One"}
+
+
+def test_diagnostics_from_bluos_4_18() -> None:
+    html = (Path(__file__).parent / "fixtures" / "diagnostics_4_18.html").read_text()
+    assert parse_diagnostics(html) == {
+        "network_name": "example",
+        "signal_strength": "-52 dBm",
+        "web_ip": "192.168.1.35",
+        "web_mac": "02:00:00:00:00:12",
+        "web_fw": "4.18.26",
+        "uptime": "37h13m24s",
+        "total_songs": "0",
+    }
+
+
+@pytest.mark.parametrize(
+    ("html", "expected"),
+    [
+        ("<dt>Uptime:</dt><dd></dd><dt>Total Songs:</dt><dd>3</dd>", {"total_songs": "3"}),
+        # HTML lets a page leave out these end tags.
+        (
+            "<dl><dt>Uptime:<dd>9d4h<dt>Total Songs:<dd>3</dl>",
+            {"uptime": "9d4h", "total_songs": "3"},
+        ),
+        ("<dt>Uptime:</dt><dd><div>9d</div><div>4h</div></dd>", {"uptime": "9d4h"}),
+    ],
+)
+def test_diagnostics_list_entries(html: str, expected: dict[str, str]) -> None:
+    assert parse_diagnostics(html) == expected
 
 
 @pytest.mark.parametrize(
@@ -87,6 +118,28 @@ def test_uptime_outside_the_usual_blocks(html: str, expected: str | None) -> Non
             (True, "Update available. I want it now"),
         ),
         ("<p>Update available</p>", (True, "Update available")),
+        # BluOS 4.18. Neither the script nor the header is part of the message.
+        (
+            "<script>if (\"true\") { setTimeout('window.close()', 5000); }</script>"
+            '<div class="bs-header"><h1>Upgrade</h1><a>Home</a></div>'
+            '<div class="bs-content"> <p>No update available.</p> </div>',
+            (False, "No update available."),
+        ),
+        (
+            '<div class="bs-content"><div>Version 9.9.9</div><p>Update available.</p></div>'
+            "<div>foot</div>",
+            (True, "Version 9.9.9 Update available."),
+        ),
+        # A notice outside the content element must not read as "up to date".
+        (
+            '<div class="bs-header"><h1>Update available</h1></div>'
+            '<div class="bs-content"><p>Version 9.9.9</p></div>',
+            (True, "Version 9.9.9"),
+        ),
+        (
+            '<h1>Update available</h1><div class="bs-content"></div>',
+            (True, "Update available"),
+        ),
         ('<div data-role="content"><p>Checking</p></div>', (False, "Checking")),
         ('<div data-role="content"></div>', (False, "Upgrade status unknown.")),
     ],
