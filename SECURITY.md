@@ -4,8 +4,8 @@
 
 | Version | Supported |
 | ------- | --------- |
-| 5.x     | ✅ Active support |
-| < 5.0   | ❌ Not supported |
+| [Current release](https://github.com/tbaur/resonance/releases/latest) | ✅ Active support |
+| Older releases | ❌ Not supported |
 
 ## Reporting a Vulnerability
 
