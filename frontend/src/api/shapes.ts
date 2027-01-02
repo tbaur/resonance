@@ -152,7 +152,7 @@ export function isQueue(body: unknown): body is QueueResponse {
 }
 
 export const isAudioInputs = arrayOf(
-  (value: unknown): value is AudioInput =>
+  (value): value is AudioInput =>
     isRecord(value) && hasStrings(value, 'name', 'id') && typeof value.selected === 'boolean',
 );
 
@@ -161,5 +161,5 @@ export function isBluetooth(body: unknown): body is BluetoothResponse {
 }
 
 export const isPresets = arrayOf(
-  (value: unknown): value is Preset => isRecord(value) && hasStrings(value, 'id', 'name'),
+  (value): value is Preset => isRecord(value) && hasStrings(value, 'id', 'name'),
 );
