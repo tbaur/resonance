@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.0.1](https://github.com/tbaur/resonance/compare/v6.0.0...v6.0.1) (2027-01-02)
+
+
+### Bug Fixes
+
+* bump the backend group across 1 directory with 3 updates ([#154](https://github.com/tbaur/resonance/issues/154)) ([4d679ff](https://github.com/tbaur/resonance/commit/4d679ffb1ee033599cd95b04f7c55db015db6bd7))
+
 ## [6.0.0](https://github.com/tbaur/resonance/compare/v5.0.6...v6.0.0) (2027-01-01)
 
 
