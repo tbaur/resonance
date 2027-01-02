@@ -79,7 +79,7 @@ export function withFollower(
       primary_name: lead.name,
       primary_ip: lead.ip,
       primary_endpoint: deviceEndpoint(lead),
-      group: lead.group || '',
+      group: lead.group,
       slave_ids: [follower.id],
       slave_names: [follower.name],
     });
